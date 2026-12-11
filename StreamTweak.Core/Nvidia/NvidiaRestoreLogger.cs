@@ -24,6 +24,15 @@ namespace StreamTweak.Nvidia
             Write("RESTORE", reason, changedCount.ToString(), changedKeysCsv);
         }
 
+        /// <summary>Deletes the log (Settings → Data → Delete logs and cache, 04/12/2026).</summary>
+        public static void Clear()
+        {
+            lock (_lock)
+            {
+                try { File.Delete(LogPath); } catch { }
+            }
+        }
+
         public static void LogInfo(string message)
         {
             Write("INFO", message, "", "");

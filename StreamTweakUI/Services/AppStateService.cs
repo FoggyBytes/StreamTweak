@@ -114,10 +114,11 @@ namespace StreamTweak.Services
             SpatialAudioStatusChanged?.Invoke(status);
         }
 
-        /// <summary>10.0: Sync and restart, as the Library job of App.Library reports it.</summary>
+        /// <summary>10.0: Sync and restart, as the Library job of App.Library reports it.
+        /// SecondsSinceEnd (10.5.0): since the last job ended, -1 when none has.</summary>
         public readonly record struct LibraryJob(
             string Phase, TimeSpan Elapsed, List<string> Added, List<string> Removed,
-            string Error, int CooldownSeconds, string Server);
+            string Error, int CooldownSeconds, string Server, int SecondsSinceEnd);
 
         /// <summary>10.0: starts Sync and restart from the host's Library page — the job StreamLight
         /// starts with LIBSYNC. Returns "OK" or the refusal (ERR_BUSY, ERR_STREAMING, ERR_GAME_RUNNING,

@@ -63,6 +63,44 @@ namespace StreamTweak.Views
         private void OpenLogFolder_Click(object sender, RoutedEventArgs e)
             => ViewModel.OpenLogFolder();
 
+        private void OpenCoversFolder_Click(object sender, RoutedEventArgs e)
+            => ViewModel.OpenCoversFolder();
+
+        private void OpenDebugLogFolder_Click(object sender, RoutedEventArgs e)
+            => ViewModel.ShowDebugLogInFolder();
+
+        private void OpenServiceLogFolder_Click(object sender, RoutedEventArgs e)
+            => ViewModel.OpenServiceLogFolder();
+
+        private void OpenSentinelFolder_Click(object sender, RoutedEventArgs e)
+            => ViewModel.OpenSentinelFolder();
+
+        // Asked first, Cancel by default: nothing it removes can be brought back, only fetched again.
+        private async void ClearLogsAndCache_Click(object sender, RoutedEventArgs e)
+        {
+            var dialog = new ContentDialog
+            {
+                XamlRoot = XamlRoot,
+                Title = "Delete logs and cache",
+                // The covers only while the library syncs by itself (SettingsViewModel.ClearLogsAndCache).
+                Content = GameLibraryState.Current.SyncEnabled
+                    ? "StreamTweak's logs, the downloaded covers and the pictures looked up for StreamLight go. " +
+                      "The covers are downloaded again right away. Settings, approved clients, the library, " +
+                      "session history and the covers you picked stay."
+                    : "StreamTweak's logs and the pictures looked up for StreamLight go. The covers stay, since " +
+                      "automatic sync is off, and so do settings, approved clients, the library and session history.",
+                PrimaryButtonText = "Delete",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+            };
+            // The app's dialog look, as Sessions and Library (LogsView.ApplyDialogChrome).
+            dialog.Resources["ContentDialogBackground"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(0xF2, 0x1d, 0x1b, 0x1a));
+            dialog.Resources["ContentDialogBorderBrush"] = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(0xFF, 0x2A, 0x27, 0x24));
+            dialog.Resources["ContentControlThemeFontFamily"] = new Microsoft.UI.Xaml.Media.FontFamily("ms-appx:///Resources/DMSans-Regular.ttf#DM Sans");
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+                ViewModel.ClearLogsAndCache();
+        }
+
         private async void OpenLicense_Click(object sender, RoutedEventArgs e)
             => await Windows.System.Launcher.LaunchUriAsync(
                 new Uri("https://www.gnu.org/licenses/gpl-3.0.html"));

@@ -57,6 +57,20 @@ namespace StreamTweak
         /// </summary>
         public static bool VerboseEnabled { get; set; }
 
+        /// <summary>Empties the log and drops the rolled one (Settings → Data → Delete logs and
+        /// cache, 04/12/2026). The current file is emptied rather than deleted, under the same lock
+        /// as every write, so no line lands half in the old file.</summary>
+        public static void Clear()
+        {
+            lock (_logLock)
+            {
+                try { File.Delete(PreviousLogPath); } catch { }
+                try { if (File.Exists(LogPath)) File.WriteAllText(LogPath, "", Utf8NoBom); } catch { }
+                _bytesSinceSizeCheck = 0;
+                _sizeEverChecked = false;
+            }
+        }
+
         /// <summary>Logs an event. Always written.</summary>
         public static void Log(string message) => Write(message);
 

@@ -24,7 +24,9 @@ namespace StreamTweak.Services
     /// by that device's Hue Sync).</para>
     ///
     /// <para>⚠️ It never closes Hue Sync: closing it when a session starts is Setup › Apps, unchanged.
-    /// And it fails open — a bridge that cannot be read starts Hue Sync, as Windows would have.</para>
+    /// 10.5.0: and it no longer fails open — with the rule on, a bridge that cannot be read keeps Hue
+    /// Sync waiting (checked again every minute). Starting it "as Windows would have" took the lights
+    /// from the device the rule protects whenever the bridge could not be read (FOGGY, 02-08/12/2026).</para>
     /// </summary>
     public sealed class HueSyncGate
     {
@@ -51,6 +53,10 @@ namespace StreamTweak.Services
         private Timer? _waitTimer;
         private DateTime _readAt = DateTime.MinValue;
         private Func<string, string?>? _clientName;
+        // 10.5.0: the last try at learning a missing bridge id with the pin broken (at most every 5 min).
+        private DateTime _adoptTriedAt = DateTime.MinValue;
+        // The last reason the bridge could not be read, logged once until it changes.
+        private string _unreadableLogged = "";
         // One start at a time: StreamTweak's start, the minute's check and a rule change can meet.
         private int _starting;
 
@@ -160,22 +166,34 @@ namespace StreamTweak.Services
                 reading = await ReadAsync(force: true);
             }
             if (HueSyncRunning()) { SetWaiting(false); return; }
+            // Unpaired by the read (the key was refused): the rule has nothing to read any more.
+            if (!Paired) { SetWaiting(false); return; }
             if (reading != null && reading.Ok && Holds(reading))
             {
                 if (!Waiting)
                     DebugLogger.Log($"[Hue] {why}: lights in use by {Describe(reading.ActiveArea)} — Hue Sync waits");
+                _unreadableLogged = "";
                 SetWaiting(true);
                 return;
             }
+            // 10.5.0: a bridge that cannot be read keeps it waiting — once a minute it is read again.
+            if (reading == null || !reading.Ok)
+            {
+                string err = reading?.Error ?? "";
+                if (err != _unreadableLogged)
+                    DebugLogger.Log($"[Hue] {why}: bridge not readable ({err}) — Hue Sync waits until it answers");
+                _unreadableLogged = err;
+                SetWaiting(true);
+                return;
+            }
+            _unreadableLogged = "";
             string? exe = HueSyncPath();
             if (exe == null) { DebugLogger.Log("[Hue] Hue Sync not found on this PC"); SetWaiting(false); return; }
             // HueSyncStarter.exe beside it is what Hue Sync's own start with Windows runs: it starts
             // the app in the background, in the tray, without a window (Marcello, 03/11/2026).
             string starter = Path.Combine(Path.GetDirectoryName(exe)!, "HueSyncStarter.exe");
             if (File.Exists(starter)) exe = starter;
-            DebugLogger.Log(reading != null && reading.Ok
-                ? $"[Hue] {why}: lights free — starting Hue Sync"
-                : $"[Hue] {why}: bridge not readable ({reading?.Error}) — starting Hue Sync anyway");
+            DebugLogger.Log($"[Hue] {why}: lights free — starting Hue Sync");
             try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) }); }
             catch (Exception ex) { DebugLogger.Log($"[Hue] Could not start Hue Sync: {ex.Message}"); }
             SetWaiting(false);
@@ -230,6 +248,10 @@ namespace StreamTweak.Services
                 // 10.1.1: the same bridge, re-issued a certificate by Signify — the new one is the pin.
                 if (_bridge.RenewedCert is string renewed && renewed != ConfigService.Get("HueBridgeCert", ""))
                     ConfigService.Set("HueBridgeCert", renewed);
+                // 10.5.0: a pairing older than 10.1.1 has no bridge id, and without it a re-issued
+                // certificate was never taken over.
+                if (ConfigService.Get("HueBridgeId", "").Length == 0 && !r.Unauthorized)
+                    r = await LearnBridgeIdAsync(r);
                 if (r.Unauthorized)
                 {
                     DebugLogger.Log("[Hue] The bridge no longer accepts StreamTweak's key — unpaired");
@@ -240,6 +262,43 @@ namespace StreamTweak.Services
                 return r;
             }
             finally { _lock.Release(); }
+        }
+
+        /// <summary>
+        /// 10.5.0: records the id of a bridge paired before 10.1.1 (called under the read lock).
+        /// With the pin still good, the id comes through the pinned connection, checked against the
+        /// certificate's name. With the pin broken, a fresh connection that accepts only a certificate
+        /// from Signify reads it, with the same check — and the new certificate becomes the pin only if
+        /// the bridge also still accepts StreamTweak's key, which no other bridge would.
+        /// </summary>
+        private async Task<HueReading> LearnBridgeIdAsync(HueReading r)
+        {
+            string addr = ConfigService.Get("HueBridgeAddress", "");
+            if (_bridge == null || _key == null || addr.Length == 0) return r;
+            if (r.Ok)
+            {
+                string? id = await _bridge.ReadVerifiedIdAsync();
+                if (id == null) return r;
+                ConfigService.Set("HueBridgeId", id);
+                var cert = ConfigService.Get("HueBridgeCert", "");
+                _bridge.Dispose();
+                _bridge = new HueBridge(addr, cert, id);
+                DebugLogger.Log($"[Hue] Bridge id {id} recorded (paired before 10.1.1)");
+                return r;
+            }
+            if (DateTime.UtcNow - _adoptTriedAt < TimeSpan.FromMinutes(5)) return r;
+            _adoptTriedAt = DateTime.UtcNow;
+            using var probe = new HueBridge(addr, null);
+            string? found = await probe.ReadVerifiedIdAsync();
+            if (found == null || probe.PresentedCert is not string newPin) return r;
+            var pr = await probe.ReadAsync(_key);
+            if (!pr.Ok) return r;
+            ConfigService.Set("HueBridgeId", found);
+            ConfigService.Set("HueBridgeCert", newPin);
+            _bridge.Dispose();
+            _bridge = new HueBridge(addr, newPin, found);
+            DebugLogger.Log($"[Hue] The bridge {found} presents a new certificate from Signify and still accepts StreamTweak's key — taken over as the pin (paired before 10.1.1)");
+            return pr;
         }
 
         /// <summary>Starts the 60 s pairing. Returns OK, ERR_BUSY or ERR_NO_BRIDGE at once; the

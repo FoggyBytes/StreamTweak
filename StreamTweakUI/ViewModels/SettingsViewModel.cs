@@ -23,7 +23,7 @@ namespace StreamTweak.ViewModels
         public string AppVersion { get; } =
             Assembly.GetExecutingAssembly().GetName().Version is { } v
                 ? $"{v.Major}.{v.Minor}.{v.Build}"
-                : "10.4.4";
+                : "10.5.0";
 
         // ── Update notice (mirrors AppStateService) ───────────────────────────
         // Rebroadcasts the centralized GitHub-release poll into properties the
@@ -49,6 +49,40 @@ namespace StreamTweak.ViewModels
         public string DataFolderPath { get; } = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "StreamTweak");
+
+        // Settings → Data (04/12/2026, Marcello: «Data deve mostrare i link a tutte le cartelle che
+        // possono essere utili»). Wallpapers and logos are not files here: GAMEART hands StreamLight
+        // their addresses (gameart.json), and StreamLight downloads them on the client.
+        public string CoversFolderPath => Path.Combine(DataFolderPath, "covers");
+        public string SentinelFolderPath => Path.Combine(DataFolderPath, "nvidia-sentinel");
+        public string DebugLogPath => Path.Combine(DataFolderPath, "debug.log");
+        // The service's own log (10.3.0): made by the setup, users may read it but not delete it.
+        public string ServiceLogFolderPath { get; } = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "FoggyBytes", "StreamTweak", "logs");
+
+        private string _coversSummary = "";
+        public string CoversSummary
+        {
+            get => _coversSummary;
+            private set => SetProperty(ref _coversSummary, value);
+        }
+
+        // The Delete logs and cache row says what goes: the covers only while the library syncs by
+        // itself (11/12/2026, Marcello) — see ClearLogsAndCache.
+        private string _clearDescription = "";
+        public string ClearDescription
+        {
+            get => _clearDescription;
+            private set => SetProperty(ref _clearDescription, value);
+        }
+
+        private string _logsSummary = "";
+        public string LogsSummary
+        {
+            get => _logsSummary;
+            private set => SetProperty(ref _logsSummary, value);
+        }
 
         private string _logFolderPath = "Not detected";
         public string LogFolderPath
@@ -370,6 +404,8 @@ namespace StreamTweak.ViewModels
 
         public void Load()
         {
+            RefreshDataSummaries();
+
             // Restore debug-mode toggle state (survives tab navigation)
             IsDebugModeActive = AppStateService.Instance.IsDebugModeActive;
 
@@ -422,21 +458,117 @@ namespace StreamTweak.ViewModels
             }
         }
 
-        public void OpenDataFolder()
+        public void OpenDataFolder() => OpenFolder(DataFolderPath, create: true);
+        public void OpenCoversFolder() => OpenFolder(CoversFolderPath, create: true);
+        public void OpenSentinelFolder() => OpenFolder(SentinelFolderPath, create: false);
+        public void OpenServiceLogFolder() => OpenFolder(ServiceLogFolderPath, create: false);
+
+        /// <summary>The app data folder with debug.log selected, or the folder alone without it.</summary>
+        public void ShowDebugLogInFolder()
+        {
+            if (!File.Exists(DebugLogPath)) { OpenDataFolder(); return; }
+            try { Process.Start("explorer.exe", $"/select,\"{DebugLogPath}\""); }
+            catch (Exception ex) { ShowStatus($"Could not open folder: {ex.Message}", isError: true); }
+        }
+
+        private void OpenFolder(string path, bool create)
         {
             try
             {
-                Directory.CreateDirectory(DataFolderPath);
-                Process.Start(new ProcessStartInfo
+                if (create) Directory.CreateDirectory(path);
+                if (!Directory.Exists(path))
                 {
-                    FileName        = DataFolderPath,
-                    UseShellExecute = true
-                });
+                    ShowStatus("This folder does not exist yet.", isError: false);
+                    return;
+                }
+                Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
             }
             catch (Exception ex)
             {
                 ShowStatus($"Could not open folder: {ex.Message}", isError: true);
             }
+        }
+
+        /// <summary>Files and size of the covers, and of StreamTweak's own logs, for the Data rows.</summary>
+        public void RefreshDataSummaries()
+        {
+            CoversSummary = Summary(Directory.Exists(CoversFolderPath)
+                ? new DirectoryInfo(CoversFolderPath).GetFiles() : Array.Empty<FileInfo>(), "cover", "covers");
+            var logs = new[] { DebugLogPath, DebugLogPath + ".1", Nvidia.NvidiaRestoreLogger.LogPath }
+                .Where(File.Exists).Select(p => new FileInfo(p)).ToArray();
+            LogsSummary = Summary(logs, "file", "files");
+            ClearDescription = GameLibraryState.Current.SyncEnabled
+                ? "Logs, covers and looked-up pictures. Settings, clients, library and sessions stay"
+                : "Logs and looked-up pictures. Covers stay while automatic sync is off, with settings, clients, library and sessions";
+        }
+
+        private static string Summary(FileInfo[] files, string one, string many)
+        {
+            if (files.Length == 0) return " · empty";
+            long bytes = files.Sum(f => f.Length);
+            string size = bytes >= 1024 * 1024 ? $"{bytes / (1024.0 * 1024.0):0.#} MB" : $"{Math.Max(1, bytes / 1024)} KB";
+            return $" · {files.Length} {(files.Length == 1 ? one : many)} · {size}";
+        }
+
+        /// <summary>
+        /// Settings → Data → Delete logs and cache (04/12/2026, Marcello: logs and cache only). Goes:
+        /// debug.log (emptied) and its rolled copy, nvidia-restore.log, the downloaded covers,
+        /// gameart.json, and gamemetadata.json (a leftover nothing reads any more). Stays: settings,
+        /// approved clients, the library, managed apps, session history, the Sentinel's saved
+        /// profile, the covers the user picked (custom_*), the service log (users may not delete it)
+        /// and the streaming server's logs (not ours). The covers are downloaded again at once by a
+        /// library sync, because the server's apps.json points at them.
+        /// ⚠️ Only while the library syncs by itself (GameLibraryState.SyncEnabled): with automatic
+        /// sync off the covers stay and nothing is synced — a sync scans the stores and rewrites
+        /// apps.json, which a library kept by hand must not get from clearing a cache (11/12/2026,
+        /// Marcello: «le lascia stare»).
+        /// </summary>
+        public void ClearLogsAndCache()
+        {
+            int removed = 0, busy = 0;
+            bool covers = GameLibraryState.Current.SyncEnabled;
+            try
+            {
+                DebugLogger.Clear();
+                Nvidia.NvidiaRestoreLogger.Clear();
+                GameArt.ClearCache();
+                try { File.Delete(Path.Combine(DataFolderPath, "gamemetadata.json")); } catch { }
+
+                if (covers && Directory.Exists(CoversFolderPath))
+                {
+                    foreach (var file in new DirectoryInfo(CoversFolderPath).GetFiles())
+                    {
+                        if (file.Name.StartsWith("custom_", StringComparison.OrdinalIgnoreCase)) continue;
+                        try { file.Delete(); removed++; } catch { busy++; }
+                    }
+                }
+                DebugLogger.Log(covers
+                    ? $"Settings: logs and cache deleted — {removed} covers removed, {busy} in use"
+                    : "Settings: logs and cache deleted — covers kept, automatic sync is off");
+            }
+            catch (Exception ex)
+            {
+                ShowStatus($"Could not delete everything: {ex.Message}", isError: true);
+                RefreshDataSummaries();
+                return;
+            }
+
+            RefreshDataSummaries();
+            if (!covers)
+            {
+                ShowStatus("Logs and cache deleted. The covers stay: automatic sync is off.", isError: false);
+                return;
+            }
+            ShowStatus(busy == 0
+                ? "Logs and cache deleted. The covers are being downloaded again."
+                : $"Logs and cache deleted, {busy} covers in use kept. The others are being downloaded again.",
+                isError: false);
+
+            _ = Task.Run(async () =>
+            {
+                string result = await GameLibraryService.PerformSyncAsync();
+                DebugLogger.Log($"Settings: covers downloaded again — {result}");
+            });
         }
 
         public void OpenLogFolder()

@@ -207,13 +207,17 @@ namespace StreamTweak
 
         /// <summary>The NETINFO payload. Speeds travel as numbers; the driver's display string
         /// rides along as an opaque key so clients never have to parse vendor text.</summary>
-        public string ToNetInfoJson()
+        /// <param name="via">How the asking client reaches this host — "ethernet", "wifi",
+        /// "tailscale", "other" or "" when unknown (see <see cref="NetworkManager.MediumOf"/>).
+        /// 10.5.0 (02/12/2026): StreamLight 9.0.0 draws the host's link badge with it.</param>
+        public string ToNetInfoJson(string via = "")
         {
             var options = _env.GetSupportedSpeedOptions(AdapterName);
             var sb = new StringBuilder();
 
             sb.Append("{\"v\":1");
             sb.Append(",\"adapter\":").Append(JsonSerializer.Serialize(AdapterName));
+            sb.Append(",\"via\":").Append(JsonSerializer.Serialize(via ?? ""));
             sb.Append(",\"current_mbps\":").Append(CurrentMbps.ToString(CultureInfo.InvariantCulture));
             sb.Append(",\"state\":\"").Append(State switch
             {

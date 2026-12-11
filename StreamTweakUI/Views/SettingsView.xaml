@@ -131,7 +131,8 @@
 
                         <Border Style="{StaticResource ST_Separator}"/>
 
-                        <!-- App data folder row -->
+                        <!-- One row per folder (04/12/2026). Wallpapers and logos are not files on the host:
+                             GAMEART hands StreamLight their addresses (gameart.json, in the app data folder). -->
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -140,7 +141,7 @@
                             <StackPanel Grid.Column="0" Spacing="3">
                                 <TextBlock Text="App data folder"
                                            Style="{StaticResource ST_RowDescription}"/>
-                                <TextBlock Text="{x:Bind ViewModel.DataFolderPath}"
+                                <TextBlock Text="{x:Bind ViewModel.DataFolderPath, Mode=OneWay}"
                                            Style="{StaticResource ST_MonoValueSmall}"
                                            TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
@@ -154,7 +155,96 @@
 
                         <Border Style="{StaticResource ST_Separator}"/>
 
-                        <!-- Log folder row -->
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Style="{StaticResource ST_RowDescription}">
+                                    <Run Text="Covers"/><Run Text="{x:Bind ViewModel.CoversSummary, Mode=OneWay}"/>
+                                </TextBlock>
+                                <TextBlock Text="{x:Bind ViewModel.CoversFolderPath, Mode=OneWay}"
+                                           Style="{StaticResource ST_MonoValueSmall}"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Content="Open"
+                                    Style="{StaticResource ST_ButtonSecondary}"
+                                    VerticalAlignment="Center"
+                                    Margin="14,0,0,0"
+                                    Click="OpenCoversFolder_Click"/>
+                        </Grid>
+
+                        <Border Style="{StaticResource ST_Separator}"/>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Style="{StaticResource ST_RowDescription}">
+                                    <Run Text="StreamTweak logs"/><Run Text="{x:Bind ViewModel.LogsSummary, Mode=OneWay}"/>
+                                </TextBlock>
+                                <TextBlock Text="{x:Bind ViewModel.DebugLogPath, Mode=OneWay}"
+                                           Style="{StaticResource ST_MonoValueSmall}"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Content="Open"
+                                    Style="{StaticResource ST_ButtonSecondary}"
+                                    VerticalAlignment="Center"
+                                    Margin="14,0,0,0"
+                                    Click="OpenDebugLogFolder_Click"/>
+                        </Grid>
+
+                        <Border Style="{StaticResource ST_Separator}"/>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Text="Service log"
+                                           Style="{StaticResource ST_RowDescription}"/>
+                                <TextBlock Text="{x:Bind ViewModel.ServiceLogFolderPath, Mode=OneWay}"
+                                           Style="{StaticResource ST_MonoValueSmall}"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Content="Open"
+                                    Style="{StaticResource ST_ButtonSecondary}"
+                                    VerticalAlignment="Center"
+                                    Margin="14,0,0,0"
+                                    Click="OpenServiceLogFolder_Click"/>
+                        </Grid>
+
+                        <Border Style="{StaticResource ST_Separator}"/>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" Spacing="3">
+                                <TextBlock Text="NVIDIA Sentinel profile"
+                                           Style="{StaticResource ST_RowDescription}"/>
+                                <TextBlock Text="{x:Bind ViewModel.SentinelFolderPath, Mode=OneWay}"
+                                           Style="{StaticResource ST_MonoValueSmall}"
+                                           TextTrimming="CharacterEllipsis"/>
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Content="Open"
+                                    Style="{StaticResource ST_ButtonSecondary}"
+                                    VerticalAlignment="Center"
+                                    Margin="14,0,0,0"
+                                    Click="OpenSentinelFolder_Click"/>
+                        </Grid>
+
+                        <Border Style="{StaticResource ST_Separator}"/>
+
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
@@ -173,6 +263,26 @@
                                     VerticalAlignment="Center"
                                     Margin="14,0,0,0"
                                     Click="OpenLogFolder_Click"/>
+                        </Grid>
+
+                        <Border Style="{StaticResource ST_Separator}"/>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0"
+                                       Text="{x:Bind ViewModel.ClearDescription, Mode=OneWay}"
+                                       Style="{StaticResource ST_RowDescription}"
+                                       TextWrapping="Wrap"
+                                       VerticalAlignment="Center"/>
+                            <Button Grid.Column="1"
+                                    Content="Delete logs and cache"
+                                    Style="{StaticResource ST_ButtonDanger}"
+                                    VerticalAlignment="Center"
+                                    Margin="14,0,0,0"
+                                    Click="ClearLogsAndCache_Click"/>
                         </Grid>
                     </StackPanel>
                 </Border>

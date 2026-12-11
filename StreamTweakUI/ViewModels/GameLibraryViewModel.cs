@@ -542,6 +542,16 @@ namespace StreamTweak.ViewModels
 
         public void StartSyncAndRestart() => StartJob(AppStateService.Instance.LibrarySyncStarter, "Looking for games…");
 
+        /// <summary>10.5.0 (11/12/2026, Marcello): how many seconds ago the last Sync and restart ended,
+        /// when that is within the time it counts as recent (App.LibrarySyncCooldown) — the page then asks
+        /// before running it again. Null otherwise.</summary>
+        public int? RecentJobSecondsAgo()
+        {
+            var job = AppStateService.Instance.LibraryJobReader?.Invoke();
+            return job is { CooldownSeconds: > 0, SecondsSinceEnd: >= 0 } j && j.Phase is "done" or "failed"
+                ? j.SecondsSinceEnd : null;
+        }
+
         /// <summary>Clear library: the page has asked first.</summary>
         public void StartClearAndRestart() => StartJob(AppStateService.Instance.LibraryClearStarter, $"Clearing {Server}'s list…");
 
@@ -554,12 +564,8 @@ namespace StreamTweak.ViewModels
                 case "ERR_STREAMING":    ShowStatus("A device is streaming from this PC. Try again when the stream has ended.", isError: true); break;
                 case "ERR_GAME_RUNNING": ShowStatus($"A game launched by {Server} is still running: restarting {Server} would close it. Close it first.", isError: true); break;
                 case "ERR_NO_SERVER":    ShowStatus("StreamTweak found no streaming server it can restart.", isError: true); break;
-                case "ERR_BUSY":
-                    var job = AppStateService.Instance.LibraryJobReader?.Invoke();
-                    ShowStatus(job is { CooldownSeconds: > 0 } j && j.Phase is "done" or "failed"
-                        ? $"{Server} was restarted a moment ago. Try again in {j.CooldownSeconds} s."
-                        : "A sync is already running.", isError: true);
-                    break;
+                // Only a job still running refuses (10.5.0: no wait after the last one).
+                case "ERR_BUSY":         ShowStatus("A sync is already running.", isError: true); break;
                 default: ShowStatus("Sync and restart is not available.", isError: true); break;
             }
         }

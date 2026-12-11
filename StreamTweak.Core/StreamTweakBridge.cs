@@ -217,6 +217,11 @@ namespace StreamTweak
         /// <see cref="HostSettingWriter"/> like the switches. Null answers "ERR".</summary>
         public Func<string, string, string?, string>? LibraryProvider { get; set; }
 
+        /// <summary>StreamLight 9.0.0's Home (10.5.0): GAMEART &lt;16 hex&gt; — the game's wallpaper
+        /// and logo as checked addresses, see <see cref="GameArt"/>. Read-only, gated like STATS.
+        /// Null answers "ERR", like a host that predates it.</summary>
+        public Func<string, Task<string>>? GameArtProvider { get; set; }
+
         /// <summary>The Hue Sync tab (10.1.0): (verb, argument, asking device's uniqueId or null) →
         /// reply line. HUESYNC is a read gated like STATS; HUEPAIR and SETHUE reach it only with a
         /// verified signature from a device holding Host management. Null answers "ERR".
@@ -382,7 +387,12 @@ namespace StreamTweak
                         // version lets the client name the host as too old rather than missing.
                         string host = DashboardProvider == null ? "" : " host=1";
                         string ver  = string.IsNullOrEmpty(HostVersion) ? "" : $" ver={HostVersion}";
-                        await writer.WriteLineAsync($"CAPS1 auth={(RequireAuth ? "required" : "optional")}{clip}{host}{ver}");
+                        // "time=" (10.5.0, 04/12/2026): this PC's clock in Unix ms, so StreamLight can SAY
+                        // when its own is off by more than the ±60 s the signatures allow — a SER9 at +67 s
+                        // had every command refused and nothing on screen said why. Never used to sign:
+                        // an unsigned clock must not move the window (Marcello's choice, SECURITY.md).
+                        string time = $" time={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
+                        await writer.WriteLineAsync($"CAPS1 auth={(RequireAuth ? "required" : "optional")}{clip}{host}{ver}{time}");
                         return;
                     }
 
@@ -501,8 +511,15 @@ namespace StreamTweak
                 // documented compatibility cost of dropping the log-triggered path.
 
                 case "NETINFO":
-                    await writer.WriteLineAsync(LinkSpeed?.ToNetInfoJson() ?? "{\"v\":1,\"adapter\":\"\",\"current_mbps\":0,\"state\":\"idle\",\"allow_client_control\":false,\"session_active\":false,\"switched\":false,\"supported\":[]}");
+                {
+                    // 10.5.0: and which kind of card this client reached us on (StreamLight 9.0.0's
+                    // host link badge: cable, Wi-Fi, Tailscale).
+                    string via = NetworkManager.MediumOf(local?.Address, LinkSpeed?.AdapterName);
+                    await writer.WriteLineAsync(LinkSpeed?.ToNetInfoJson(via)
+                        ?? "{\"v\":1,\"adapter\":\"\",\"via\":" + System.Text.Json.JsonSerializer.Serialize(via)
+                           + ",\"current_mbps\":0,\"state\":\"idle\",\"allow_client_control\":false,\"session_active\":false,\"switched\":false,\"supported\":[]}");
                     break;
+                }
 
                 case "SETSPEED":
                 {
@@ -801,6 +818,19 @@ namespace StreamTweak
                     // own box art, the host page's (21/10/2026).
                     string reply = "ERR";
                     try { if (LibraryProvider != null) reply = LibraryProvider(verb, arg, authenticated ? clientId : null); }
+                    catch (Exception ex) { DebugLog($"StreamTweakBridge: {verb} provider failed: {ex.Message}"); }
+                    await writer.WriteLineAsync(reply);
+                    break;
+                }
+
+                case "GAMEART":
+                {
+                    // Read-only, gated like STATS (10.5.0): a game named by the same 16 hex as
+                    // LIBRARY — never a name on the wire. The reply is two addresses the host has
+                    // checked; the client downloads the pictures itself.
+                    string reply = "ERR";
+                    bool hex = arg.Length == 16 && arg.All(Uri.IsHexDigit);
+                    try { if (GameArtProvider != null && hex) reply = await GameArtProvider(arg); }
                     catch (Exception ex) { DebugLog($"StreamTweakBridge: {verb} provider failed: {ex.Message}"); }
                     await writer.WriteLineAsync(reply);
                     break;

@@ -60,9 +60,8 @@ namespace StreamTweak
             Directory.CreateDirectory(cacheDir);
 
             var toFetch = games
-                .Where(g => g.Store != "Steam"
-                         && CoverArtFetcher.GetCachedPath(g, cacheDir) == null
-                         && CoverArtFetcher.GetCacheFilePath(g, cacheDir) != null)
+                // None yet, or due for a refresh (CoverArtFetcher.NeedsFetch, 04/12/2026).
+                .Where(g => g.Store != "Steam" && CoverArtFetcher.NeedsFetch(g, cacheDir))
                 .ToList();
 
             if (toFetch.Count == 0) return;
@@ -750,7 +749,16 @@ namespace StreamTweak
 
                 var decoder = await BitmapDecoder.CreateAsync(inRas);
                 height = (int)decoder.PixelHeight;
-                if (height <= CachedCoverHeight(path)) return 0;
+                // A cover due for a refresh (04/12/2026, CoverArtFetcher.RefreshAfter) is replaced by one of
+                // the same height too — an updated cover is usually the same size. A smaller one keeps the
+                // old, whose date is moved on so the store is not asked again for another 30 days.
+                int cached = CachedCoverHeight(path);
+                bool due = File.Exists(path) && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) > CoverArtFetcher.RefreshAfter;
+                if (height < cached || (height == cached && !due))
+                {
+                    if (due) try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch { }
+                    return 0;
+                }
 
                 var softBitmap = await decoder.GetSoftwareBitmapAsync();
 

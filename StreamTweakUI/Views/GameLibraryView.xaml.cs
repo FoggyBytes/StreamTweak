@@ -265,7 +265,37 @@ namespace StreamTweak.Views
                 ViewModel.StartClearAndRestart();
         }
 
-        private void SyncRestart_Click(object sender, RoutedEventArgs e) => ViewModel.StartSyncAndRestart();
+        // 10.5.0 (11/12/2026, Marcello): no more «try again in N s» after a recent one — the page asks
+        // first, Cancel by default, since a restart cuts the host off from streaming for a moment.
+        // StreamLight 9.0.0 says the same in its own confirmation (LibraryTab, ended_ago_s).
+        private async void SyncRestart_Click(object sender, RoutedEventArgs e)
+        {
+            if (ViewModel.RecentJobSecondsAgo() is int ago)
+            {
+                string server = ViewModel.Server.Length > 0 ? ViewModel.Server : "The streaming server";
+                var dialog = new ContentDialog
+                {
+                    Title             = "Sync and restart again?",
+                    Content           = new TextBlock
+                    {
+                        Text         = $"{server} was synced and restarted {Math.Max(1, ago)} s ago. Run it again?",
+                        FontFamily   = DmSans,
+                        FontSize     = 13,
+                        Foreground   = new SolidColorBrush(Color.FromArgb(0xFF, 0xC0, 0xBC, 0xB8)),
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    PrimaryButtonText = "Sync and restart",
+                    CloseButtonText   = "Cancel",
+                    DefaultButton     = ContentDialogButton.Close,
+                    XamlRoot          = this.XamlRoot,
+                };
+                dialog.Resources["ContentDialogBackground"]       = new SolidColorBrush(Color.FromArgb(0xE6, 0x1d, 0x1b, 0x1a));
+                dialog.Resources["ContentDialogBorderBrush"]      = new SolidColorBrush(Color.FromArgb(0xFF, 0x2A, 0x27, 0x24));
+                dialog.Resources["ContentControlThemeFontFamily"] = DmSans;
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            }
+            ViewModel.StartSyncAndRestart();
+        }
 
         private async void HostTiles_Click(object sender, RoutedEventArgs e) => await ViewModel.ToggleHostAssetsAsync();
 

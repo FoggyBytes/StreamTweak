@@ -5,6 +5,29 @@ StreamTweak - ChangeLog - Developed by FoggyBytes
 https://github.com/FoggyBytes/StreamTweak
 
 -------------------------------------------------------------
+Version 10.5.0 - "The Game Art Update" (11/12/2026)
+-------------------------------------------------------------
+
+Works with any StreamLight; StreamLight 9.0.0 uses it to stand the host page, the game page and the launch curtain on each game's wallpaper and logo.
+
+🖼️ GAME ART:
+• Wallpapers and logos for the synced games — the host looks them up from the store each game comes from (Steam by its app id, otherwise Steam by name — also when the store's name carries its edition, such as "… - Game of the Year Edition" —, then GOG and Xbox for the wallpaper only: their "logos" are a banner and a store icon, not a logo), checks every address and keeps the answers for a week; only addresses travel to StreamLight, never a picture or a path
+• Covers kept fresh — the covers downloaded from the stores are asked for again after 30 days, since stores replace them for an expansion or a new edition; a newer one of the same size replaces the old, and the covers you picked yourself are never touched
+
+🌐 NETWORK:
+• How each client reaches the host — the link answer now says whether it came in over the cable, Wi-Fi or Tailscale, so StreamLight 9.0.0 shows the right icon next to the host's link speed
+• The host's clock for StreamLight — the capabilities answer now carries the host's time, so StreamLight 9.0.0 can tell a device whose clock is too far off for its commands to be accepted, and say so; it is only shown, never used to sign
+
+🔧 IMPROVEMENTS:
+• Sync and restart again at once — a sync no longer waits two minutes after the last one, on the Library page or from StreamLight 9.0.0: within that time both say how long ago it ran and ask first
+• More in Settings → Data — beside the app data and the server's log, the covers with their count and size, StreamTweak's and the service's logs and the NVIDIA Sentinel profile, and Delete logs and cache, which clears logs and the game art answers, and the downloaded covers too while automatic sync is on (they are fetched again at once), but never settings, clients, library, sessions or the covers you picked
+
+🐛 BUG FIXES:
+• Hue Sync took the lights after a bridge update — a bridge paired with StreamTweak 10.1.0 that later got a new certificate from a firmware update could no longer be read; StreamTweak now recognises it as the same bridge (a certificate from Signify, named after the bridge, and the bridge still accepting StreamTweak's key) and reads it again without pairing
+• Wait while the lights are in use, with a bridge that does not answer — Hue Sync was started anyway and could take the lights from the device the rule protects; it now waits and the bridge is read again every minute, and both StreamTweak and StreamLight say the bridge does not answer
+• "Approve with host management" was cut short on its button in the approval dialog — it reads "With host management", in a wider dialog
+
+-------------------------------------------------------------
 Version 10.4.4 - "The Straight Answer Update" (22/11/2026)
 -------------------------------------------------------------
 

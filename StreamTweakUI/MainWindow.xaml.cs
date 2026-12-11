@@ -25,7 +25,7 @@ namespace StreamTweak
             // The version lives in the title bar only (it was also at the bottom of the sidebar);
             // a newer release shows up next to it as the update pill.
             var v = Assembly.GetExecutingAssembly().GetName().Version;
-            TitleVersionText.Text = v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "10.4.4";
+            TitleVersionText.Text = v != null ? $"{v.Major}.{v.Minor}.{v.Build}" : "10.5.0";
 
             // Set NavigationView pane background via resource dictionary override.
             // PaneBackground does not exist as a XAML property on WinUI3 NavigationView;
@@ -252,12 +252,15 @@ namespace StreamTweak
                     {
                         Title             = "Approve this StreamLight device?",
                         Content           = content,
-                        PrimaryButtonText   = "Approve with host management",
+                        // 04/12/2026 (Marcello): «Approve with host management» was cut on its button — the
+                        // words of the Status page's button now, and the dialog a little wider.
+                        PrimaryButtonText   = "With host management",
                         SecondaryButtonText = "Approve",
                         CloseButtonText     = "Deny",
                         DefaultButton     = ContentDialogButton.Close,
                         XamlRoot          = this.Content.XamlRoot,
                     };
+                    dialog.Resources["ContentDialogMaxWidth"] = 640.0;
                     ApplyDialogChrome(dialog);
                     // Both Approves = green. As non-default buttons, Primary and Secondary use the
                     // regular Button* keys; "Deny" (the DefaultButton=Close) uses the

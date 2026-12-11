@@ -3,7 +3,7 @@
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-blue.svg) ![Framework](https://img.shields.io/badge/Framework-.NET%2010%20%2F%20WinUI%203-purple.svg) ![Downloads](.badges/downloads.svg) [![Built with Claude Code](https://img.shields.io/badge/Built%20with-Claude%20Code-brightgreen.svg)](https://claude.ai/code) [![Support on Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/foggybytes)
 
 <div align="center">
-  <img width="1582" height="892" alt="Immagine 2026-11-13 122426" src="https://github.com/user-attachments/assets/b9af6e3d-ba2c-4a8a-8259-a4209ec35a3e" />
+  <img width="1584" height="892" alt="StreamTweak's Status page" src=".github/images/streamtweak.png" />
 </div>
 
 **StreamTweak** is the host half of the FoggyBytes streaming duo. It takes care of the setup that makes game streaming reliable — the network link, spatial audio, the game library, the NVIDIA driver profile — and keeps a record of how every session actually went.
@@ -114,40 +114,12 @@ These cross the bridge and need both apps. The version shown is the **minimum St
 - **Shared clipboard** *(6.3.0+)* — text copied on either side pastes on the other while a stream runs, up to 32 KB, sealed with a per-stream AES key that only the device's certificate can open. Passwords are cleared on the receiving side within 60 seconds. Switched in Settings here, and on the device too
 - **Hue Sync** *(8.4.0+)* — StreamLight's Hue Sync tab reads the bridge's areas and who has the lights over `HUESYNC`, starts pairing with `HUEPAIR` and sets the two rules with `SETHUE`, with Host management; no address, key or area ever comes from the client. *Take back*, which restarts Hue Sync on the client, needs nothing from this host
 
-## ✨ What's New in 10.4.4 — "The Straight Answer Update"
+## ✨ What's New in 10.5.0 — "The Game Art Update"
 
-Works with any StreamLight.
+Works with any StreamLight; StreamLight 9.0.0 puts it on screen.
 
-- **Remote Windows Update tells the truth** — a failed download or install is reported as a failure, with how many and the first error code, instead of "Updates installed"; with nothing new but a restart pending, the check says so instead of "up to date"
-
-## ✨ What's New in 10.4.3 — "The Plain Reason Update"
-
-Works with any StreamLight.
-
-- **Why a command was refused** — debug.log now says why a device's signed command was turned down (a clock that is off, a device not approved, a signature that does not match), and a device repeating the same refusal no longer fills the file
-
-## ✨ What's New in 10.4.2 — "The Quiet Tray Update"
-
-Works with any StreamLight.
-
-- **Your picture, your name** — a game added by hand takes a picture of your choice and a new name: click its cover or its name in the Library
-- **Nothing read in the tray** — with the window closed to the tray, StreamTweak no longer refreshes pages nobody is looking at
-- **Session history half the size** — sessions.json is written compact, and the last grade is read once instead of at every refresh
-
-## ✨ What's New in 10.4.1 — "The Live Tile Update"
-
-Works with any StreamLight.
-
-- **Controllers on Status at once** — switching an Xbox controller on or off now shows on its Status tile straight away, not up to ten seconds later
-
-## ✨ What's New in 10.4.0 — "The Right Launch Update"
-
-Works with any StreamLight.
-
-- **Past the launcher** — when a store says the program it starts is only a launcher, the streaming server gets the game itself: The Witcher 3 from GOG goes straight to the game instead of stopping on the REDlauncher
-- **Choose how each game starts** — click a game's command in the Library: the default, the store's launcher on purpose, or a command of your own with its working folder, kept at every sync
-
-*Older releases are in [changelog.txt](changelog.txt).*
+- **Wallpapers and logos for your games** — the host finds each synced game's wallpaper (Steam, then GOG and Xbox) and logo (Steam only), checks them and sends StreamLight the addresses only, for its host page, game page and launch curtain
+- **More in Settings → Data** — the covers, the logs and the Sentinel profile one click away, and *Delete logs and cache*, which never touches settings, clients, library or sessions
 
 ## 🏗️ Architecture
 

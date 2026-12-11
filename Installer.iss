@@ -1,9 +1,9 @@
 ; =====================================================
-; StreamTweak v10.4.4 - GitHub Release Installer
+; StreamTweak v10.5.0 - GitHub Release Installer
 ; WinUI 3 (Windows App SDK 2.6) unpackaged deployment, .NET 10
 ; =====================================================
 #define MyAppName "StreamTweak"
-#define MyAppVersion "10.4.4"
+#define MyAppVersion "10.5.0"
 #define MyAppPublisher "FoggyBytes"
 #define MyAppExeName "StreamTweakUI.exe"
 #define MyAppURL "https://github.com/FoggyBytes/StreamTweak"
@@ -294,7 +294,7 @@ begin
     '•  Seamless launch — the client waits for your game, flags it if left open' + #13#10 +
     '•  Wake this host and type its PIN from the client, with the controller' + #13#10 +
     '•  This host''s GPU, encoder, VRAM, temperature and CPU in the game overlay' + #13#10 +
-    '•  Store badges on your synced game covers (Steam, Epic, GOG, Xbox, …)' + #13#10 +
+    '•  Store badges, game logos and wallpapers for your synced games' + #13#10 +
     '•  Per-session quality grading, charts and delivered-vs-target bitrate' + #13#10 +
     '•  Shared clipboard while you stream — encrypted, passwords cleared' + #13#10 +
     '•  Sleep, restart or power this host off, or update it, from the client' + #13#10 +

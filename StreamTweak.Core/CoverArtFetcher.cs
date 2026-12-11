@@ -34,7 +34,7 @@ namespace StreamTweak
         {
             Directory.CreateDirectory(cacheDir);
 
-            var toFetch = games.Where(g => GetDownloadUrl(g) != null && GetCachedPath(g, cacheDir) == null).ToList();
+            var toFetch = games.Where(g => GetDownloadUrl(g) != null && NeedsFetch(g, cacheDir)).ToList();
             if (toFetch.Count == 0) return;
 
             using var semaphore = new SemaphoreSlim(5);
@@ -50,6 +50,21 @@ namespace StreamTweak
         {
             string? fileName = GetCacheFileName(game);
             return fileName == null ? null : Path.Combine(cacheDir, fileName);
+        }
+
+        /// <summary>How old a cover may get before the store is asked again (04/12/2026, Marcello: covers
+        /// change now and then — an expansion, a new edition). The new one replaces the old only once
+        /// it has been downloaded; a failed attempt keeps the old cover.</summary>
+        public static readonly TimeSpan RefreshAfter = TimeSpan.FromDays(30);
+
+        /// <summary>Whether a game's cover should be fetched: none yet, or one older than
+        /// <see cref="RefreshAfter"/>. Never for the user's own picture of a game added by hand.</summary>
+        public static bool NeedsFetch(DiscoveredGame game, string cacheDir)
+        {
+            if (!string.IsNullOrEmpty(game.CoverPath) && File.Exists(game.CoverPath)) return false;
+            string? path = GetCacheFilePath(game, cacheDir);
+            if (path == null) return false;
+            return !File.Exists(path) || DateTime.UtcNow - File.GetLastWriteTimeUtc(path) > RefreshAfter;
         }
 
         /// <summary>
@@ -79,7 +94,8 @@ namespace StreamTweak
                 if (fileName == null) return;
 
                 string cachePath = Path.Combine(cacheDir, fileName);
-                if (File.Exists(cachePath)) return; // already cached
+                // Already cached, unless it is due for a refresh (RefreshAfter).
+                if (File.Exists(cachePath) && DateTime.UtcNow - File.GetLastWriteTimeUtc(cachePath) <= RefreshAfter) return;
 
                 tmp = cachePath + ".tmp";
 

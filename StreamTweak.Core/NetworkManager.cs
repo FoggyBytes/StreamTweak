@@ -20,6 +20,41 @@ namespace StreamTweak
 
     public static class NetworkManager
     {
+        /// <summary>
+        /// 10.5.0 (02/12/2026): what kind of card a connection reached this host on, from the local
+        /// address it arrived at — "ethernet" (the managed adapter or another wired one), "wifi",
+        /// "tailscale", "other", or "" when it cannot be told. StreamLight 9.0.0 draws the host's
+        /// link badge with it (NETINFO's "via").
+        /// </summary>
+        public static string MediumOf(System.Net.IPAddress? local, string? managedAdapter)
+        {
+            if (local == null) return "";
+            try
+            {
+                if (local.IsIPv4MappedToIPv6) local = local.MapToIPv4();
+                var bytes = local.GetAddressBytes();
+                // Tailscale's CGNAT range, 100.64.0.0/10.
+                if (bytes.Length == 4 && bytes[0] == 100 && (bytes[1] & 0xC0) == 64) return "tailscale";
+                foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    bool owns = ni.GetIPProperties().UnicastAddresses.Any(u => u.Address.Equals(local));
+                    if (!owns) continue;
+                    if (!string.IsNullOrEmpty(managedAdapter)
+                            && ni.Name.Equals(managedAdapter, StringComparison.OrdinalIgnoreCase)) return "ethernet";
+                    if (ni.Description.IndexOf("Tailscale", StringComparison.OrdinalIgnoreCase) >= 0) return "tailscale";
+                    return ni.NetworkInterfaceType switch
+                    {
+                        NetworkInterfaceType.Wireless80211 => "wifi",
+                        NetworkInterfaceType.Ethernet or NetworkInterfaceType.GigabitEthernet
+                            or NetworkInterfaceType.FastEthernetT or NetworkInterfaceType.FastEthernetFx => "ethernet",
+                        _ => "other"
+                    };
+                }
+            }
+            catch { }
+            return "";
+        }
+
         // Wireless is deliberately absent. Wi-Fi has no fixed link speed to match — the PHY rate
         // floats with signal and modulation — and the micro-burst buffering this feature solves
         // happens where a faster *wired* link meets a slower one. Wi-Fi adapters also don't expose

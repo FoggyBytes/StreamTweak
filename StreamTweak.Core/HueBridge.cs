@@ -133,8 +133,8 @@ IYSgwwxHXm73/JgcU9lAM6c8Bmu3UE3kBIUwBs1qXFw=
         }
 
         /// <param name="expectedId">The bridge id recorded at pairing: a re-issued certificate is taken
-        /// over only when it carries this id. Null for a pairing older than 10.1.1, which then keeps
-        /// its pin as it is.</param>
+        /// over only when it carries this id. Null for a pairing older than 10.1.1: HueSyncGate then
+        /// learns the id (10.5.0, <see cref="ReadVerifiedIdAsync"/>) and makes the client again.</param>
         public HueBridge(string address, string? pinnedCert, string? expectedId = null)
         {
             Address = address;
@@ -246,6 +246,22 @@ IYSgwwxHXm73/JgcU9lAM6c8Bmu3UE3kBIUwBs1qXFw=
         }
 
         // ── Pairing ────────────────────────────────────────────────────────────
+
+        /// <summary>SHA-256 (hex) of the certificate the last connection presented; null before one.</summary>
+        public string? PresentedCert => _lastCert == null ? null : Hash(_lastCert);
+
+        /// <summary>
+        /// 10.5.0: the bridge's id, only when the certificate it presents is named after it — the same
+        /// check pairing makes. For a pairing older than 10.1.1, which recorded no id: without one a
+        /// re-issued certificate was refused for good, and StreamTweak stopped reading the bridge
+        /// (FOGGY, from 02/12/2026, after a firmware update gave the bridge a new certificate).
+        /// </summary>
+        public async Task<string?> ReadVerifiedIdAsync(CancellationToken ct = default)
+        {
+            if (!await ReadIdentityAsync(ct) || _lastCert == null) return null;
+            string cn = _lastCert.GetNameInfo(X509NameType.SimpleName, false) ?? "";
+            return string.Equals(cn, BridgeId, StringComparison.OrdinalIgnoreCase) ? BridgeId : null;
+        }
 
         /// <summary>The bridge's id and model, from the one call that needs no key.</summary>
         public async Task<bool> ReadIdentityAsync(CancellationToken ct = default)

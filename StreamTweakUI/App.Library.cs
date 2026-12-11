@@ -23,7 +23,10 @@ namespace StreamTweak
     /// </summary>
     public partial class App
     {
-        // How long a finished job keeps another away: a restart cuts the host off for a minute.
+        // How long a finished job counts as recent. Up to 10.4.4 it kept another one away (ERR_BUSY,
+        // «try again in N s»); from 10.5.0 (11/12/2026, Marcello) nothing waits: within this time the
+        // host's Library page and StreamLight 9.0.0 ask for a confirmation first. cooldown_s stays in
+        // LIBRARY for the StreamLight 8.x that wait on it; ended_ago_s is what 9.0.0 reads.
         private static readonly TimeSpan LibrarySyncCooldown = TimeSpan.FromMinutes(2);
         // Past this, a server that does not answer again is reported, not waited for.
         private static readonly TimeSpan LibraryRestartLimit = TimeSpan.FromSeconds(60);
@@ -44,6 +47,11 @@ namespace StreamTweak
         private void RegisterLibrary()
         {
             _bridge.LibraryProvider = AnswerLibrary;
+            // 10.5.0: wallpaper and logo of a game of the library. 2 s of the client's 3: past
+            // that the reply says "pending" and the lookup goes on for the next ask.
+            _bridge.GameArtProvider = id => GameArt.AnswerAsync(
+                GameLibraryState.Current.Games.FirstOrDefault(g => GameId(g.Name) == id),
+                TimeSpan.FromMilliseconds(2000));
             // 10.0: the Library page on the host runs the same job, with the same refusals.
             AppStateService.Instance.LibrarySyncStarter  = () => StartLibrarySync("on this host");
             // Clear library: the same job with a different first step, from the host only — the
@@ -65,7 +73,8 @@ namespace StreamTweak
                     _libPhase,
                     _libPhase == "idle" ? TimeSpan.Zero : (running ? DateTime.UtcNow : _libEndedUtc) - _libStartedUtc,
                     _libAdded.ToList(), _libRemoved.ToList(), _libError, (int)Math.Ceiling(cooldown),
-                    _libService?.ServerName ?? "");
+                    _libService?.ServerName ?? "",
+                    _libEndedUtc == DateTime.MinValue ? -1 : (int)(DateTime.UtcNow - _libEndedUtc).TotalSeconds);
             }
         }
 
@@ -150,6 +159,9 @@ namespace StreamTweak
                     ["removed"] = new JsonArray(removed.Select(n => (JsonNode)n).ToArray()),
                     ["error"] = error,
                     ["cooldown_s"] = (int)Math.Ceiling(cooldown),
+                    // 10.5.0: seconds since the last job ended, -1 when none has — StreamLight 9.0.0
+                    // says it in its confirmation while the job is recent (cooldown_s > 0).
+                    ["ended_ago_s"] = ended == DateTime.MinValue ? -1 : (int)(DateTime.UtcNow - ended).TotalSeconds,
                 },
             }.ToJsonString();
         }
@@ -177,14 +189,14 @@ namespace StreamTweak
         /// <summary>
         /// Starts the job, or says why not. Returns at once: the client follows it through LIBRARY.
         /// With <paramref name="clear"/> (the host's Clear library) the first step empties the list
-        /// instead of syncing it; the refusals and the restart are the same.
+        /// instead of syncing it; the refusals and the restart are the same. ERR_BUSY only while a job
+        /// runs: a recent one is no refusal since 10.5.0, the caller asks first (LibrarySyncCooldown).
         /// </summary>
         private string StartLibrarySync(string askedBy = "by a client", bool clear = false)
         {
             lock (_libJobLock)
             {
                 if (_libPhase is "scanning" or "writing" or "stopping" or "starting" or "waiting") return "ERR_BUSY";
-                if (_libEndedUtc != DateTime.MinValue && DateTime.UtcNow - _libEndedUtc < LibrarySyncCooldown) return "ERR_BUSY";
             }
             if (LogParser.HasActiveStreamSockets()) return "ERR_STREAMING";
             if (_launchWatcher.RunningLaunchedGame() != null) return "ERR_GAME_RUNNING";

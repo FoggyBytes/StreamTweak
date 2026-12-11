@@ -184,7 +184,8 @@ namespace StreamTweak.ViewModels
             string host = Environment.MachineName;
             string state = _gate.HostState();
             if (!IsPaired) { VerdictTitle = "Pair the bridge to see who has the lights"; VerdictHint = ""; return; }
-            if (reading == null || !reading.Ok) { VerdictTitle = "The bridge does not answer"; VerdictHint = "Hue Sync starts as usual while it cannot be read"; return; }
+            // 10.5.0: with the rule on, an unreadable bridge keeps Hue Sync waiting (HueSyncGate).
+            if (reading == null || !reading.Ok) { VerdictTitle = "The bridge does not answer"; VerdictHint = _gate.Hold ? "Hue Sync waits here until it answers" : "Hue Sync starts as usual while it cannot be read"; return; }
             if (state == "syncing") { VerdictTitle = $"Hue Sync is syncing on {host}"; VerdictHint = ""; return; }
             if (!_gate.Hold) { VerdictTitle = "Hue Sync starts as it always did"; VerdictHint = "Turn on Wait while the lights are in use to let other devices keep them"; return; }
             if (_gate.Holds(reading)) { VerdictTitle = $"{host} waits: the lights are in use"; VerdictHint = "Hue Sync starts here when they are free"; return; }
