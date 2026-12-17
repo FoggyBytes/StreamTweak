@@ -224,6 +224,18 @@ namespace StreamTweak
                             return;
                         }
 
+                        // 10.5.1: a stream that was already running when StreamTweak started is
+                        // held for 10 s before anything happens — see DeferRetrospectiveStart.
+                        if (e.IsRetrospective && !ReferenceEquals(e, _replayedRetroStart))
+                        {
+                            DeferRetrospectiveStart(e);
+                            return;
+                        }
+                        _replayedRetroStart = null;
+                        // A stream that starts now is a new one: the held start is not taken on
+                        // after it, or it would be counted as a second stream of this session.
+                        if (!e.IsRetrospective) CancelDeferredRetroStart("a new stream started");
+
                         // A start that was NOT declared closes the book on any previous unlock,
                         // whether or not its stop was ever logged. Without this the flag is
                         // sticky: a client killed mid-unlock would leave it set, and the next
@@ -277,6 +289,14 @@ namespace StreamTweak
                             _unlockSessionActive = false;
                             _unlockSessionUuid   = null;
                             DebugLogger.Log("[Unlock] session end suppressed");
+                            return;
+                        }
+
+                        // 10.5.1: the stream found running at startup ended inside its 10 s:
+                        // nothing was started for it, so there is nothing to stop either.
+                        if (_deferredRetroStart != null)
+                        {
+                            CancelDeferredRetroStart("the stream ended before it was taken on");
                             return;
                         }
 
@@ -373,6 +393,82 @@ namespace StreamTweak
         /// </summary>
         private const double UNLOCK_MARK_MAX_AGE_SEC = 180;
 
+        /// <summary>
+        /// 10.5.1, for the Hue Sync gate: a client declared a PIN unlock that has not started yet, or
+        /// its masked Desktop session is running. Read from the gate's thread; both fields are single
+        /// aligned values written on the dispatcher, and a reading a moment old is good enough.
+        /// </summary>
+        private bool UnlockUnderWay() => _unlockSessionActive || DateTime.UtcNow < _unlockMarkUntilUtc
+                                         || _deferredRetroStart != null;
+
+        // ── A stream already running when StreamTweak starts (10.5.1) ──────────────────
+        // A Wake that found the host at its sign-in screen with nobody signed in (a restart
+        // Windows made for an update, 15/12/2026): StreamLight 9.2.1 opens the PIN pad without
+        // StreamTweak, which only starts with the sign-in the PIN makes — inside that unlock
+        // session. The client could not declare it beforehand, so it does so at StreamTweak's
+        // first answer, and the start found in the log at startup waits 10 s for that
+        // declaration before spatial audio, managed apps and the history row. Nothing else
+        // waits: the stream, the bridge and the sign-in go on as before. A stream with client
+        // telemetry is a real one and is taken on at once (OnSessionDataReceived), since an
+        // unlock session never sends any.
+        private const int RETRO_START_HOLD_MS = 10_000;
+        private StreamingLogMonitor.StreamingEventArgs? _deferredRetroStart;
+        private StreamingLogMonitor.StreamingEventArgs? _replayedRetroStart;
+        private Microsoft.UI.Dispatching.DispatcherQueueTimer? _retroStartTimer;
+
+        private void DeferRetrospectiveStart(StreamingLogMonitor.StreamingEventArgs e)
+        {
+            // A second start line of the same stream while it waits adds nothing.
+            if (_deferredRetroStart != null) return;
+            _deferredRetroStart = e;
+            DebugLogger.Log("[Unlock] a stream was already running when StreamTweak started — "
+                            + $"waiting {RETRO_START_HOLD_MS / 1000} s in case a client declares it a PIN unlock");
+            _retroStartTimer ??= _dispatcher.CreateTimer();
+            _retroStartTimer.IsRepeating = false;
+            _retroStartTimer.Interval = TimeSpan.FromMilliseconds(RETRO_START_HOLD_MS);
+            _retroStartTimer.Tick -= RetroStartTimer_Tick;
+            _retroStartTimer.Tick += RetroStartTimer_Tick;
+            _retroStartTimer.Start();
+        }
+
+        private void RetroStartTimer_Tick(Microsoft.UI.Dispatching.DispatcherQueueTimer sender, object args)
+            => TakeOnDeferredRetroStart("no unlock declared for the stream running at startup — taking it on");
+
+        /// <summary>Acts on the held start now: at the end of the wait, or on client telemetry. Dispatcher thread.</summary>
+        private void TakeOnDeferredRetroStart(string why)
+        {
+            _retroStartTimer?.Stop();
+            var e = _deferredRetroStart;
+            _deferredRetroStart = null;
+            if (e == null) return;
+            DebugLogger.Log($"[Unlock] {why}");
+            _replayedRetroStart = e;
+            LogMonitor_StreamingEventDetected(this, e);
+        }
+
+        /// <summary>
+        /// A declaration that arrives while the start found at startup is held: that stream is the
+        /// unlock session, suppressed as if it had been declared before it began — its end too.
+        /// </summary>
+        private void ClaimDeferredRetroStartAsUnlock()
+        {
+            var e = _deferredRetroStart;
+            if (e == null) return;
+            _retroStartTimer?.Stop();
+            _deferredRetroStart = null;
+            if (ConsumeUnlockSessionMark(e.SessionUuid))
+                DebugLogger.Log("[Unlock] the stream running at startup is the declared unlock session — suppressed");
+        }
+
+        /// <summary>Drops the held start without acting on it. Dispatcher thread.</summary>
+        private void CancelDeferredRetroStart(string why)
+        {
+            if (_deferredRetroStart == null) return;
+            _retroStartTimer?.Stop();
+            _deferredRetroStart = null;
+            DebugLogger.Log($"[Unlock] stream running at startup: {why}");
+        }
+
         private void OnBridgeUnlockSessionMarked(bool begin)
         {
             _dispatcher.TryEnqueue(() =>
@@ -381,6 +477,8 @@ namespace StreamTweak
                 {
                     _unlockMarkUntilUtc = DateTime.UtcNow.AddSeconds(UNLOCK_MARK_MAX_AGE_SEC);
                     DebugLogger.Log("[Unlock] client declared an unlock session");
+                    // 10.5.1: declared late, from inside a stream StreamTweak found at startup.
+                    ClaimDeferredRetroStartAsUnlock();
                 }
                 else
                 {

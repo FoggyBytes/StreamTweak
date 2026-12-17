@@ -255,7 +255,8 @@ namespace StreamTweak
             // StreamLight 8.0's host section (10.0.0) — App.HostSection.cs.
             RegisterHostSection();
             // 10.1.0: Hue Sync started only while the lights are free (Services/HueSyncGate.cs).
-            HueSyncGate.Instance.Start(id => bridgeAuth.GetClientName(id));
+            // 10.5.1: also who talks to this host and whether a PIN unlock is under way.
+            HueSyncGate.Instance.Start(id => bridgeAuth.GetClientName(id), () => bridgeAuth.GetClients(), UnlockUnderWay);
 
             // Status's first read runs while the window is built, so the page opens full (10.0.0).
             ViewModels.StatusViewModel.Prewarm();
@@ -615,6 +616,15 @@ namespace StreamTweak
                     // before either resets it, potentially launching two parallel sessions.
                     _dispatcher.TryEnqueue(() =>
                     {
+                        // 10.5.1: a start held at startup in case it was a PIN unlock. An unlock
+                        // session sends no telemetry, so this one is real: take it on now, once.
+                        if (_deferredRetroStart != null)
+                        {
+                            _bridgeRetrospectiveArmed = false;
+                            TakeOnDeferredRetroStart("telemetry from the client: a real stream — taking it on now");
+                            return;
+                        }
+
                         if (_bridgeRetrospectiveArmed
                             && !_isAutoSessionActive
                             && !_sessionStartInProgress)

@@ -19,14 +19,24 @@ namespace StreamTweak.Services
     /// (measured 03/11/2026: the client's stopped for good when the host's started). So the host
     /// must not START Hue Sync while another device syncs; closing it afterwards gives nothing back.
     /// With <c>HueHold</c> on, StreamTweak takes the place of Hue Sync's own start with Windows and
-    /// starts it at three moments — StreamTweak's start, a session's end, once a minute while waiting
+    /// starts it at three moments — StreamTweak's start, a session's end, once a minute (10.5.1: also while it runs)
     /// — each time only if the bridge says no area is streaming (or, with "this device", none opened
     /// by that device's Hue Sync).</para>
     ///
-    /// <para>⚠️ It never closes Hue Sync: closing it when a session starts is Setup › Apps, unchanged.
+    /// <para>⚠️ It closes Hue Sync only to restart one it looks after — displaced by another device, or
+    /// started by it and not yet syncing, never one paused by hand — while nobody streams (10.5.1, see
+    /// <see cref="MayStartAsync"/>): closing it when a session starts is Setup › Apps, unchanged.
     /// 10.5.0: and it no longer fails open — with the rule on, a bridge that cannot be read keeps Hue
     /// Sync waiting (checked again every minute). Starting it "as Windows would have" took the lights
     /// from the device the rule protects whenever the bridge could not be read (FOGGY, 02-08/12/2026).</para>
+    ///
+    /// <para>10.5.1: one reading no longer decides. On 11/12 and 15/12/2026 the SER9 held the lights
+    /// when StreamTweak started, lost them during the PIN unlock after a Wake-on-LAN, and the
+    /// minute's check found them free and started Hue Sync here — 4 s after the unlock both times —
+    /// which only StreamLight's take-back undid. Now Hue Sync is not started while a PIN unlock is
+    /// under way (the masked Desktop session — a real Desktop session is a session like any other),
+    /// nor while the device that held the lights a moment ago is still talking to this host, and a
+    /// free reading is read again <see cref="ConfirmDelay"/> later before Hue Sync starts.</para>
     /// </summary>
     public sealed class HueSyncGate
     {
@@ -55,17 +65,59 @@ namespace StreamTweak.Services
         private Func<string, string?>? _clientName;
         // 10.5.0: the last try at learning a missing bridge id with the pin broken (at most every 5 min).
         private DateTime _adoptTriedAt = DateTime.MinValue;
-        // The last reason the bridge could not be read, logged once until it changes.
-        private string _unreadableLogged = "";
+        // The reason Hue Sync last waited for, logged once until it changes (10.5.1; was the bridge's
+        // unreadable reason alone).
+        private string _waitLogged = "";
         // One start at a time: StreamTweak's start, the minute's check and a rule change can meet.
         private int _starting;
 
+        // 10.5.1: the device the rule last gave way to, and when the bridge last showed it streaming.
+        private string? _holder;
+        private DateTime _holderSeenUtc = DateTime.MinValue;
+        private Func<IReadOnlyList<BridgeClient>>? _clients;
+        private Func<bool>? _unlockUnderWay;
+
+        /// <summary>10.5.1: a free reading is read again this much later before Hue Sync starts.</summary>
+        public static readonly TimeSpan ConfirmDelay = TimeSpan.FromSeconds(20);
+        /// <summary>10.5.1: how recent a holder's last signed command must be for it to count as
+        /// still here. StreamLight asks every 2-2.5 s on Home and every second while streaming.</summary>
+        private static readonly TimeSpan HolderContact = TimeSpan.FromSeconds(30);
+        /// <summary>10.5.1: how long after the bridge last showed it streaming a holder is still
+        /// waited for. Past it, a device that stopped syncing on purpose gives the lights back.</summary>
+        private static readonly TimeSpan HolderMemory = TimeSpan.FromMinutes(5);
+        // 10.5.1: restarting a Hue Sync that runs here without syncing (see MayStartAsync).
+        // ⚠️ Measured on FOGGY, 15/12/2026: the bridge reads "nobody streams" well before it takes a new
+        // stream. Restarted ~1 min 45 s after the SER9 went quiet, Hue Sync connected and never synced
+        // (it tries once at its start); restarted ~12 min 45 s after, it synced at once. Hence a wait
+        // several tries, not one. ⚠️ No wait before the first (Marcello, 15/12): when the gate gets
+        // there it already knows nobody is there — the bridge reads free, the device that had them has
+        // been quiet 30 s, a second reading 20 s later agrees — and a try that fails costs one more.
+        // The spans are 5 s short of whole minutes: the check runs once a minute, and a span of exactly
+        // one minute missed its tick by milliseconds and waited for the next (17:26:12, 15/12).
+        /// <summary>Only a Hue Sync that has run this long is restarted (a fresh one is still connecting).</summary>
+        private static readonly TimeSpan RestartAfterRunning = TimeSpan.FromSeconds(55);
+        /// <summary>After each restart that did not make it sync, the next one this much later.</summary>
+        private static readonly TimeSpan[] RestartSpacing =
+            { TimeSpan.FromSeconds(55), TimeSpan.FromSeconds(115), TimeSpan.FromSeconds(295), TimeSpan.FromSeconds(595) };
+        private const int MaxRestarts = 5;
+        // The Hue Sync process this host's gate looks after: one seen displaced (another device streamed
+        // while it ran) or one it restarted itself. A Hue Sync paused by hand is never one of them.
+        private int _trackedPid;
+        private DateTime _adoptStartedAfter = DateTime.MinValue;   // a restart's new process, once it shows
+        private int _restarts;
+        private DateTime _nextRestartUtc = DateTime.MinValue;
+
         private HueSyncGate() { }
 
-        /// <summary>Called once, after the bridge's providers are wired (App.xaml.cs).</summary>
-        public void Start(Func<string, string?> clientName)
+        /// <summary>Called once, after the bridge's providers are wired (App.xaml.cs).
+        /// <paramref name="clients"/>: the bridge's clients, with their last signed command;
+        /// <paramref name="unlockUnderWay"/>: a client declared a PIN unlock, or its session runs.</summary>
+        public void Start(Func<string, string?> clientName, Func<IReadOnlyList<BridgeClient>> clients,
+                          Func<bool> unlockUnderWay)
         {
             _clientName = clientName;
+            _clients = clients;
+            _unlockUnderWay = unlockUnderWay;
             _key = Unprotect(ConfigService.Get("HueBridgeKey", ""));
             string addr = ConfigService.Get("HueBridgeAddress", "");
             string cert = ConfigService.Get("HueBridgeCert", "");
@@ -148,55 +200,206 @@ namespace StreamTweak.Services
             finally { Interlocked.Exchange(ref _starting, 0); }
         }
 
+        private enum Verdict { No, Start, Restart }
+
         private async Task TryStartCoreAsync(string why, bool sessionEnded)
         {
-            if (!Hold || !Paired) { SetWaiting(false); return; }
-            if (HueSyncRunning()) { SetWaiting(false); return; }
-            // During a stream, Setup › Apps may have closed it on purpose: the session's end decides
-            // (called with sessionEnded, since the session may not be closed yet at that point).
-            if (!sessionEnded && SessionLogger.ActiveSessionId != null) { SetWaiting(true); return; }
+            var first = await MayStartAsync(why, sessionEnded);
+            if (first == Verdict.No) return;
+            // 10.5.1: a free reading can be a gap — a device's Hue Sync reconnecting — and a start in
+            // it takes the lights for good. The second reading is what decides.
+            DebugLogger.Log(first == Verdict.Restart
+                    ? $"[Hue] {why}: Hue Sync runs here but nobody is syncing — reading the bridge again in {ConfirmDelay.TotalSeconds:0} s before restarting it"
+                    : $"[Hue] {why}: lights free — reading the bridge again in {ConfirmDelay.TotalSeconds:0} s before starting Hue Sync");
+            await Task.Delay(ConfirmDelay);
+            // Not sessionEnded any more: a session open by now is a new one.
+            var verdict = await MayStartAsync("Confirmation", sessionEnded: false);
+            if (verdict == Verdict.No) return;
 
-            // A bridge that does not answer gets three tries, 3 s apart, before Hue Sync starts
-            // anyway: right after a wake the network can come up a moment after StreamTweak, and a
-            // start on the first miss would take the lights from the device the rule protects.
-            var reading = await ReadAsync(force: true);
-            for (int i = 0; i < 2 && reading != null && !reading.Ok && !reading.Unauthorized; i++)
-            {
-                await Task.Delay(3000);
-                reading = await ReadAsync(force: true);
-            }
-            if (HueSyncRunning()) { SetWaiting(false); return; }
-            // Unpaired by the read (the key was refused): the rule has nothing to read any more.
-            if (!Paired) { SetWaiting(false); return; }
-            if (reading != null && reading.Ok && Holds(reading))
-            {
-                if (!Waiting)
-                    DebugLogger.Log($"[Hue] {why}: lights in use by {Describe(reading.ActiveArea)} — Hue Sync waits");
-                _unreadableLogged = "";
-                SetWaiting(true);
-                return;
-            }
-            // 10.5.0: a bridge that cannot be read keeps it waiting — once a minute it is read again.
-            if (reading == null || !reading.Ok)
-            {
-                string err = reading?.Error ?? "";
-                if (err != _unreadableLogged)
-                    DebugLogger.Log($"[Hue] {why}: bridge not readable ({err}) — Hue Sync waits until it answers");
-                _unreadableLogged = err;
-                SetWaiting(true);
-                return;
-            }
-            _unreadableLogged = "";
+            _waitLogged = "";
+            _holder = null;
             string? exe = HueSyncPath();
             if (exe == null) { DebugLogger.Log("[Hue] Hue Sync not found on this PC"); SetWaiting(false); return; }
             // HueSyncStarter.exe beside it is what Hue Sync's own start with Windows runs: it starts
             // the app in the background, in the tray, without a window (Marcello, 03/11/2026).
             string starter = Path.Combine(Path.GetDirectoryName(exe)!, "HueSyncStarter.exe");
             if (File.Exists(starter)) exe = starter;
-            DebugLogger.Log($"[Hue] {why}: lights free — starting Hue Sync");
+            if (verdict == Verdict.Restart)
+            {
+                // 10.5.1: a displaced Hue Sync does not resume by itself; started again it syncs —
+                // once the bridge really takes a new stream (see RestartSpacing).
+                _restarts++;
+                _nextRestartUtc = DateTime.UtcNow + RestartSpacing[Math.Min(_restarts - 1, RestartSpacing.Length - 1)];
+                DebugLogger.Log($"[Hue] {why}: Hue Sync runs here without syncing and the lights are free — restarting it (try {_restarts} of {MaxRestarts})");
+                CloseHueSync();
+                await Task.Delay(500);   // the bridge sees the old stream end before the new one asks
+            }
+            else
+                DebugLogger.Log($"[Hue] {why}: lights free — starting Hue Sync");
+            // 10.5.1: the new process is looked after like a displaced one until it syncs.
+            _trackedPid = 0;
+            _adoptStartedAfter = DateTime.Now;
             try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(exe) }); }
             catch (Exception ex) { DebugLogger.Log($"[Hue] Could not start Hue Sync: {ex.Message}"); }
-            SetWaiting(false);
+            // 10.5.1: still watched once a minute, so a Hue Sync displaced later is seen.
+            SetWatch(waiting: false, timer: true);
+        }
+
+        /// <summary>10.5.1: closes Hue Sync on this PC, for a restart only (see <see cref="TryStartCoreAsync"/>).</summary>
+        private static void CloseHueSync()
+        {
+            foreach (var p in Process.GetProcessesByName("HueSync"))
+            {
+                try { p.Kill(); p.WaitForExit(3000); }
+                catch (Exception ex) { DebugLogger.Log($"[Hue] Could not close Hue Sync: {ex.Message}"); }
+                finally { p.Dispose(); }
+            }
+        }
+
+        /// <summary>10.5.1: Hue Sync's oldest process here (its id and local start time), or null.</summary>
+        private static (int Pid, DateTime Started)? OldestHueSync()
+        {
+            (int, DateTime)? oldest = null;
+            foreach (var p in Process.GetProcessesByName("HueSync"))
+            {
+                try { var t = p.StartTime; if (oldest == null || t < oldest.Value.Item2) oldest = (p.Id, t); }
+                catch { }
+                finally { p.Dispose(); }
+            }
+            return oldest;
+        }
+
+        /// <summary>10.5.1: the Hue Sync here synced, or another device now streams: a new episode.</summary>
+        private void ResetRestarts()
+        {
+            _restarts = 0;
+            _nextRestartUtc = DateTime.MinValue;
+        }
+
+        /// <summary>Whether Hue Sync may start now. When it may not, Hue Sync is left waiting (read
+        /// again every minute), and the reason is logged once until it changes.</summary>
+        private async Task<Verdict> MayStartAsync(string why, bool sessionEnded)
+        {
+            if (!Hold || !Paired) { SetWaiting(false); return Verdict.No; }
+            // During a stream, Setup › Apps may have closed it on purpose: the session's end decides
+            // (called with sessionEnded, since the session may not be closed yet at that point).
+            if (!sessionEnded && SessionLogger.ActiveSessionId != null) { SetWaiting(true); return Verdict.No; }
+            // 10.5.1: the masked Desktop session of a PIN unlock is kept out of the history, so it is
+            // no session above — yet a client is right there, and its lights can drop for a moment.
+            if (_unlockUnderWay?.Invoke() == true)
+            {
+                WaitFor(why, "unlock", "a PIN unlock is under way");
+                return Verdict.No;
+            }
+
+            // A bridge that does not answer gets three tries, 3 s apart: right after a wake the
+            // network can come up a moment after StreamTweak. 10.5.0: after them Hue Sync waits,
+            // it no longer starts anyway (see below).
+            var reading = await ReadAsync(force: true);
+            for (int i = 0; i < 2 && reading != null && !reading.Ok && !reading.Unauthorized; i++)
+            {
+                await Task.Delay(3000);
+                reading = await ReadAsync(force: true);
+            }
+            // Unpaired by the read (the key was refused): the rule has nothing to read any more.
+            if (!Paired) { SetWaiting(false); return Verdict.No; }
+            var hueSync = OldestHueSync();
+            // The process a start or restart of ours made, once it shows: looked after until it syncs.
+            if (hueSync != null && _adoptStartedAfter != DateTime.MinValue
+                    && hueSync.Value.Started >= _adoptStartedAfter.AddSeconds(-2))
+            {
+                _trackedPid = hueSync.Value.Pid;
+                _adoptStartedAfter = DateTime.MinValue;
+            }
+            if (reading != null && reading.Ok && Holds(reading))
+            {
+                _holder = reading.ActiveArea!.OwnerDevice;
+                _holderSeenUtc = DateTime.UtcNow;
+                // 10.5.1: a Hue Sync running here while another device streams is displaced.
+                if (hueSync != null) { _trackedPid = hueSync.Value.Pid; ResetRestarts(); }
+                WaitFor(why, "use:" + _holder, $"lights in use by {Describe(reading.ActiveArea)}");
+                return Verdict.No;
+            }
+            // 10.5.0: a bridge that cannot be read keeps it waiting — once a minute it is read again.
+            if (reading == null || !reading.Ok)
+            {
+                string err = reading?.Error ?? "";
+                WaitFor(why, "unreadable:" + err, $"bridge not readable ({err})", " until it answers");
+                return Verdict.No;
+            }
+            // 10.5.1: Hue Sync already running here. Up to 10.5.0 that ended the check, and a Hue Sync
+            // displaced by a client (it does not resume) kept the lights from the host for good once
+            // the client left. Now one this gate looks after (seen displaced, or started by it and not
+            // yet syncing) is restarted when nobody streams at all and the device that had the lights is
+            // gone (below): at once, once it has run RestartAfterRunning, then RestartSpacing apart, at
+            // most MaxRestarts times. A Hue Sync paused by hand is never one of them: it is left alone.
+            bool running = hueSync != null;
+            if (running)
+            {
+                SetWatch(waiting: false, timer: true);
+                var area = reading.ActiveArea;
+                if (area != null)
+                {
+                    bool mine = string.Equals(area.OwnerDevice, Environment.MachineName, StringComparison.OrdinalIgnoreCase);
+                    // Syncing here: nothing more to look after. Another device the rule does not
+                    // protect: this Hue Sync is displaced.
+                    _trackedPid = mine ? 0 : hueSync!.Value.Pid;
+                    ResetRestarts();
+                    _waitLogged = "";
+                    return Verdict.No;
+                }
+                if (hueSync!.Value.Pid != _trackedPid) return Verdict.No;
+                if (DateTime.Now - hueSync.Value.Started < RestartAfterRunning) return Verdict.No;
+                if (_restarts >= MaxRestarts)
+                {
+                    WaitFor(why, "gave-up", $"Hue Sync runs here without syncing after {MaxRestarts} restarts — left alone", keepWaiting: false);
+                    return Verdict.No;
+                }
+                if (DateTime.UtcNow < _nextRestartUtc)
+                {
+                    WaitFor(why, "next:" + _restarts,
+                            $"Hue Sync runs here without syncing — next restart in {Math.Ceiling((_nextRestartUtc - DateTime.UtcNow).TotalMinutes):0} min",
+                            keepWaiting: false);
+                    return Verdict.No;
+                }
+            }
+            // 10.5.1: free, but the device that had them is still here — its Hue Sync is reconnecting.
+            if (HolderStillHere(out string holder, out double heldAgo, out double contactAgo))
+            {
+                WaitFor(why, "holder:" + holder,
+                        $"lights free, but {holder} had them {heldAgo:0} s ago and talked to this host {contactAgo:0} s ago",
+                        keepWaiting: !running);
+                return Verdict.No;
+            }
+            return running ? Verdict.Restart : Verdict.Start;
+        }
+
+        /// <summary>10.5.1: the device the rule last gave way to, seen streaming within
+        /// <see cref="HolderMemory"/>, is an approved StreamLight client whose last signed command is
+        /// within <see cref="HolderContact"/>. A holder without StreamLight is never "still here".</summary>
+        private bool HolderStillHere(out string holder, out double heldAgo, out double contactAgo)
+        {
+            holder = _holder ?? "";
+            heldAgo = (DateTime.UtcNow - _holderSeenUtc).TotalSeconds;
+            contactAgo = double.MaxValue;
+            if (_holder == null || _clients == null || DateTime.UtcNow - _holderSeenUtc > HolderMemory) return false;
+            foreach (var c in _clients())
+            {
+                if (c.Status != "approved" || !SameDevice(_holder, c.Name)) continue;
+                if (!DateTime.TryParse(c.LastSeenUtc, null, System.Globalization.DateTimeStyles.RoundtripKind, out var seen)) continue;
+                contactAgo = Math.Min(contactAgo, (DateTime.UtcNow - seen.ToUniversalTime()).TotalSeconds);
+            }
+            return contactAgo <= HolderContact.TotalSeconds;
+        }
+
+        /// <summary>Leaves Hue Sync waiting and logs why — once, until the reason changes.
+        /// keepWaiting false: Hue Sync runs here, so only the minute's check goes on (10.5.1).</summary>
+        private void WaitFor(string why, string key, string text, string tail = "", bool keepWaiting = true)
+        {
+            if (key != _waitLogged)
+                DebugLogger.Log($"[Hue] {why}: {text} — Hue Sync waits{tail}");
+            _waitLogged = key;
+            SetWatch(waiting: keepWaiting, timer: true);
         }
 
         /// <summary>Whether the rule keeps Hue Sync from starting, given what the bridge reads now.</summary>
@@ -221,15 +424,21 @@ namespace StreamTweak.Services
         private static string Describe(HueArea? a) =>
             a == null ? "nobody" : $"{(a.OwnerApp.Length > 0 ? a.OwnerApp : "an app")}{(a.OwnerDevice.Length > 0 ? " on " + a.OwnerDevice : "")} ({a.Name})";
 
-        private void SetWaiting(bool waiting)
+        private void SetWaiting(bool waiting) => SetWatch(waiting, timer: waiting);
+
+        /// <summary>10.5.1: <paramref name="waiting"/> is what the page shows while Hue Sync is not
+        /// running; <paramref name="timer"/> keeps the minute's check — also while it runs, so a
+        /// Hue Sync displaced later is restarted once the lights are free.</summary>
+        private void SetWatch(bool waiting, bool timer)
         {
-            if (waiting && _waitTimer == null)
+            if (timer && _waitTimer == null)
                 _waitTimer = new Timer(_ => _ = TryStartAsync("Waiting"), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
-            else if (!waiting && _waitTimer != null)
+            else if (!timer && _waitTimer != null)
             {
                 _waitTimer.Dispose();
                 _waitTimer = null;
             }
+            if (!timer) _waitLogged = "";
             if (Waiting != waiting) { Waiting = waiting; Changed?.Invoke(); }
         }
 

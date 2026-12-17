@@ -5,6 +5,17 @@ StreamTweak - ChangeLog - Developed by FoggyBytes
 https://github.com/FoggyBytes/StreamTweak
 
 -------------------------------------------------------------
+Version 10.5.1 - "The Steady Lights Update" (17/12/2026)
+-------------------------------------------------------------
+
+Works with any StreamLight; with "Wait while the lights are in use" on, the host no longer takes the lights from a device in the minute after a PIN unlock, and takes them back once the device has gone, and a PIN unlock made before StreamTweak was running stays out of the history (with StreamLight 9.2.1).
+
+🐛 BUG FIXES:
+• Hue Sync starting on the host after a PIN unlock — after a Wake-on-LAN the device that had the lights could lose them for a moment while the PIN was typed, and the check made once a minute found them free and started Hue Sync on the host, taking them for good; it no longer starts while a PIN unlock is under way, nor while the device that had the lights a moment ago is still talking to this host, and a free bridge is read again 20 seconds later before Hue Sync starts
+• Hue Sync left idle on the host — a Hue Sync displaced by a device does not sync again by itself, and StreamTweak never started it again while it was running, so once the device left the host stayed without the lights; it is now restarted as soon as nobody is syncing and the device that had the lights has gone, and again 1, 2, 5 and 10 minutes later if it still does not sync (the bridge can take a new stream only some minutes after it reads free), at most five times — a Hue Sync you paused yourself is left alone
+• A PIN unlock recorded as a session — when Windows restarted the host by itself and left it at its sign-in screen, StreamLight 9.2.1 opens the PIN pad before StreamTweak is running, so StreamTweak started inside that unlock session and took it on as a real one: a stream already running when StreamTweak starts now waits 10 s for StreamLight to declare it an unlock, and is then kept out of the history like any other; a stream with client telemetry is taken on at once, and nothing else waits
+
+-------------------------------------------------------------
 Version 10.5.0 - "The Game Art Update" (11/12/2026)
 -------------------------------------------------------------
 

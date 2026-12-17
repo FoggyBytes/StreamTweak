@@ -114,6 +114,14 @@ These cross the bridge and need both apps. The version shown is the **minimum St
 - **Shared clipboard** *(6.3.0+)* — text copied on either side pastes on the other while a stream runs, up to 32 KB, sealed with a per-stream AES key that only the device's certificate can open. Passwords are cleared on the receiving side within 60 seconds. Switched in Settings here, and on the device too
 - **Hue Sync** *(8.4.0+)* — StreamLight's Hue Sync tab reads the bridge's areas and who has the lights over `HUESYNC`, starts pairing with `HUEPAIR` and sets the two rules with `SETHUE`, with Host management; no address, key or area ever comes from the client. *Take back*, which restarts Hue Sync on the client, needs nothing from this host
 
+## ✨ What's New in 10.5.1 — "The Steady Lights Update"
+
+Works with any StreamLight.
+
+- **The lights stay on the device after a PIN unlock** — with *Wait while the lights are in use*, the host no longer starts Hue Sync in the moment a device's lights drop during the PIN after a Wake-on-LAN: it waits while the unlock runs and while that device is still here, and reads the bridge twice before starting
+- **And back to the host when the device goes** — a Hue Sync on the host left idle by a device is restarted as soon as nobody is syncing and the device has gone, tried again a few minutes later if the bridge was not ready; one you paused yourself is left alone
+- **A PIN unlock made before StreamTweak started stays out of the history** — after a restart Windows made, StreamLight 9.2.1 can open the PIN pad while StreamTweak is not running yet; the stream StreamTweak finds when it starts now waits 10 s for StreamLight to declare it an unlock
+
 ## ✨ What's New in 10.5.0 — "The Game Art Update"
 
 Works with any StreamLight; StreamLight 9.0.0 puts it on screen.
