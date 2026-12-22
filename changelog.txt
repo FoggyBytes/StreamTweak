@@ -5,6 +5,15 @@ StreamTweak - ChangeLog - Developed by FoggyBytes
 https://github.com/FoggyBytes/StreamTweak
 
 -------------------------------------------------------------
+Version 10.6.1 - "The Fine Print Update" (22/12/2026)
+-------------------------------------------------------------
+
+Works with any StreamLight. Only the setup changes: StreamTweak itself is unchanged from 10.6.0.
+
+📦 INSTALLER:
+• The page about StreamLight lists the features the two apps have together, the same as StreamLight's own setup — Windows' touch keyboard opened from the controller is now there, and the profiles and custom resolutions, which work with any host, are not
+
+-------------------------------------------------------------
 Version 10.6.0 - "The Right Keys Update" (22/12/2026)
 -------------------------------------------------------------
 

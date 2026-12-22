@@ -115,6 +115,10 @@ These cross the bridge and need both apps. The version shown is the **minimum St
 - **Touch keyboard** *(9.3.0+)* — with Mouse control on, the device's View button opens Windows' touch keyboard here and closes it again, over `KEYBOARD`. Windows has no shortcut for it; a device talking to an older host opens the classic On-Screen Keyboard instead
 - **Hue Sync** *(8.4.0+)* — StreamLight's Hue Sync tab reads the bridge's areas and who has the lights over `HUESYNC`, starts pairing with `HUEPAIR` and sets the two rules with `SETHUE`, with Host management; no address, key or area ever comes from the client. *Take back*, which restarts Hue Sync on the client, needs nothing from this host
 
+## ✨ What's New in 10.6.1 — "The Fine Print Update"
+
+- **The setup's page about StreamLight** — lists the features the two apps have together, Windows' touch keyboard included; StreamTweak itself is unchanged
+
 ## ✨ What's New in 10.6.0 — "The Right Keys Update"
 
 Works with any StreamLight; StreamLight 9.3.0 uses it.
