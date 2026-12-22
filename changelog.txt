@@ -5,6 +5,15 @@ StreamTweak - ChangeLog - Developed by FoggyBytes
 https://github.com/FoggyBytes/StreamTweak
 
 -------------------------------------------------------------
+Version 10.6.0 - "The Right Keys Update" (22/12/2026)
+-------------------------------------------------------------
+
+Works with any StreamLight; StreamLight 9.3.0 uses it to type on the host with a controller.
+
+⌨️ TOUCH KEYBOARD:
+• Windows' touch keyboard from StreamLight — while a device streams with Mouse control on, its View button opens the touch keyboard on this host and closes it again, the one behind the taskbar's keyboard icon; only an approved device can ask, and if Windows does not open it StreamLight falls back to the classic On-Screen Keyboard
+
+-------------------------------------------------------------
 Version 10.5.1 - "The Steady Lights Update" (17/12/2026)
 -------------------------------------------------------------
 

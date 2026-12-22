@@ -112,22 +112,14 @@ These cross the bridge and need both apps. The version shown is the **minimum St
 - **Remote Windows Update** *(3.3.0+)* — scan, classify and install updates on the host and reboot it, or finish the ones waiting with a restart, all from the client with no keyboard on the host. The privileged work runs in the LocalSystem service
 - **Tailscale presence** *(3.0.0+)* — the host's `100.x.y.z` address is offered over `TAILSCALE`, and the client tracks it on the host's single tile alongside the LAN address
 - **Shared clipboard** *(6.3.0+)* — text copied on either side pastes on the other while a stream runs, up to 32 KB, sealed with a per-stream AES key that only the device's certificate can open. Passwords are cleared on the receiving side within 60 seconds. Switched in Settings here, and on the device too
+- **Touch keyboard** *(9.3.0+)* — with Mouse control on, the device's View button opens Windows' touch keyboard here and closes it again, over `KEYBOARD`. Windows has no shortcut for it; a device talking to an older host opens the classic On-Screen Keyboard instead
 - **Hue Sync** *(8.4.0+)* — StreamLight's Hue Sync tab reads the bridge's areas and who has the lights over `HUESYNC`, starts pairing with `HUEPAIR` and sets the two rules with `SETHUE`, with Host management; no address, key or area ever comes from the client. *Take back*, which restarts Hue Sync on the client, needs nothing from this host
 
-## ✨ What's New in 10.5.1 — "The Steady Lights Update"
+## ✨ What's New in 10.6.0 — "The Right Keys Update"
 
-Works with any StreamLight.
+Works with any StreamLight; StreamLight 9.3.0 uses it.
 
-- **The lights stay on the device after a PIN unlock** — with *Wait while the lights are in use*, the host no longer starts Hue Sync in the moment a device's lights drop during the PIN after a Wake-on-LAN: it waits while the unlock runs and while that device is still here, and reads the bridge twice before starting
-- **And back to the host when the device goes** — a Hue Sync on the host left idle by a device is restarted as soon as nobody is syncing and the device has gone, tried again a few minutes later if the bridge was not ready; one you paused yourself is left alone
-- **A PIN unlock made before StreamTweak started stays out of the history** — after a restart Windows made, StreamLight 9.2.1 can open the PIN pad while StreamTweak is not running yet; the stream StreamTweak finds when it starts now waits 10 s for StreamLight to declare it an unlock
-
-## ✨ What's New in 10.5.0 — "The Game Art Update"
-
-Works with any StreamLight; StreamLight 9.0.0 puts it on screen.
-
-- **Wallpapers and logos for your games** — the host finds each synced game's wallpaper (Steam, then GOG and Xbox) and logo (Steam only), checks them and sends StreamLight the addresses only, for its host page, game page and launch curtain
-- **More in Settings → Data** — the covers, the logs and the Sentinel profile one click away, and *Delete logs and cache*, which never touches settings, clients, library or sessions
+- **Windows' touch keyboard from the controller** — while a device streams with Mouse control on, its View button opens the touch keyboard on this host and closes it again
 
 ## 🏗️ Architecture
 
@@ -137,7 +129,7 @@ Three components:
 - **`StreamTweak.Core`** — shared logic: NIC control, audio, game library, telemetry, NVIDIA Sentinel, Tailscale detection, the TCP bridge
 - **`StreamTweakService.exe`** — a LocalSystem Windows Service reached over a named pipe, which performs the NIC changes, host-asset writes and Windows Update work, so no UAC prompt ever appears
 
-The bridge is a TCP listener on **port 47998** (LAN, line-delimited ASCII). Commands accepted from StreamLight: `NETINFO`, `SETSPEED`, `RESTORE`, `STATUS`, `STATS`, `APPSTORES`, `TAILSCALE`, `SESSIONDATA`, `GAMESTATE`, `LASTSESSION`, `LOCKSTATE`, `UNLOCKBEGIN` / `UNLOCKEND`, and the power and update set `POWERCAPS`, `POWER`, `SHUTDOWN`, `SHUTDOWN_UPDATE`, `UPDATESTATE`, `UPDATECHECK`, `UPDATE_NOW`, `UPDATEPROGRESS`. A client negotiates with `CAPS`, enrolls its Moonlight certificate once with `ENROLL`, and signs every command afterwards with `AUTH1` (RSA-SHA256). Destructive commands additionally require a verified signature.
+The bridge is a TCP listener on **port 47998** (LAN, line-delimited ASCII). Commands accepted from StreamLight: `NETINFO`, `SETSPEED`, `RESTORE`, `STATUS`, `STATS`, `APPSTORES`, `TAILSCALE`, `SESSIONDATA`, `GAMESTATE`, `LASTSESSION`, `LOCKSTATE`, `UNLOCKBEGIN` / `UNLOCKEND`, `KEYBOARD`, and the power and update set `POWERCAPS`, `POWER`, `SHUTDOWN`, `SHUTDOWN_UPDATE`, `UPDATESTATE`, `UPDATECHECK`, `UPDATE_NOW`, `UPDATEPROGRESS`. A client negotiates with `CAPS`, enrolls its Moonlight certificate once with `ENROLL`, and signs every command afterwards with `AUTH1` (RSA-SHA256). Destructive commands additionally require a verified signature.
 
 ```
 StreamLight (Qt, client PC)

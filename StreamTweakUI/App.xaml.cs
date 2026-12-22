@@ -251,6 +251,7 @@ namespace StreamTweak
             };
             _bridge.UpdateStateProvider = () => WindowsUpdateState.ToJson();
             _bridge.LockStateProvider   = () => LockState.ToJson();
+            _bridge.KeyboardToggler     = TouchKeyboard.ToggleAsync;
             _bridge.PowerCapsProvider   = () => HostPowerCapabilities.ToJson(_linkSpeed?.AdapterName);
             // StreamLight 8.0's host section (10.0.0) — App.HostSection.cs.
             RegisterHostSection();

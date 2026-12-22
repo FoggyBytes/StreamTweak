@@ -67,6 +67,9 @@ namespace StreamTweak
     ///   DELETESESSION &lt;id&gt; — removes one finished session from the history (10.0.6), as the
     ///              Sessions page can. A verified signature AND Host management, like the writes
     ///              above: OK | ERR_UNKNOWN_SESSION | ERR_NO_MANAGEMENT | ERR.
+    ///   KEYBOARD — opens Windows' touch keyboard on this host, or closes it (10.6.0), for
+    ///              StreamLight's Mouse control. No argument; a verified AUTH1 signature.
+    ///              OK | ERR_KEYBOARD (it did not open: the client falls back) | ERR.
     ///
     /// Each connection is short-lived: client sends one line, server replies "OK",
     /// the speed string, or "ERR".
@@ -227,6 +230,10 @@ namespace StreamTweak
         /// verified signature from a device holding Host management. Null answers "ERR".
         /// SECURITY.md, "Hue Sync (10.1.0)".</summary>
         public Func<string, string, string?, Task<string>>? HueProvider { get; set; }
+
+        /// <summary>KEYBOARD (10.6.0): see <see cref="TouchKeyboard"/>. Called only for a verified
+        /// signature. Null answers "ERR", like a host that predates it.</summary>
+        public Func<Task<string>>? KeyboardToggler { get; set; }
 
         private TcpListener? _listener;
         private CancellationTokenSource? _cts;
@@ -637,6 +644,21 @@ namespace StreamTweak
                     UnlockSessionMarked?.Invoke(command == "UNLOCKBEGIN");
                     await writer.WriteLineAsync("OK");
                     break;
+
+                case "KEYBOARD":
+                {
+                    // Puts something on this screen, so a verified signature even in open mode. No
+                    // Host management: it changes no setting, and a client that streams can already
+                    // press any key here.
+                    if (!authenticated)
+                    {
+                        DebugLog($"StreamTweakBridge: rejected unauthenticated KEYBOARD from {remote}");
+                        await writer.WriteLineAsync("ERR");
+                        break;
+                    }
+                    await writer.WriteLineAsync(KeyboardToggler != null ? await KeyboardToggler() : "ERR");
+                    break;
+                }
 
                 case "UPDATECHECK":
                     // Triggers a real Windows-update scan on the host (network + CPU) and
