@@ -35,12 +35,13 @@ namespace StreamTweak
                         DebugLogger.Log("[Tray] the setup asked StreamTweak to close (Restart Manager) — exiting");
                         ExitApp();
                     },
-                    menu:
-                    [
+                    // The type written out: a bare [ … ] here is CsWinRT1032 at every build.
+                    menu: new TrayIcon.MenuItem?[]
+                    {
                         new TrayIcon.MenuItem("Open StreamTweak", () => { ShowMainWindow(); MainWindow?.NavigateTo("Status"); }),
                         null,
                         new TrayIcon.MenuItem("Exit", ExitApp),
-                    ]);
+                    });
             }
             catch (Exception ex)
             {
