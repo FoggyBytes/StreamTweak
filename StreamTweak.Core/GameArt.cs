@@ -64,7 +64,8 @@ namespace StreamTweak
             return c;
         }
 
-        /// <summary>The GAMEART reply for a game of the library, or for none (not in it). Waits up
+        /// <summary>The GAMEART reply for a game of the library or of the server's own list
+        /// (<see cref="SunshineSync.FindServerGame"/>), or for none (in neither). Waits up
         /// to <paramref name="wait"/> for a lookup; past that the reply says "pending" and the
         /// lookup goes on, so the client's next ask finds it done.</summary>
         public static async Task<string> AnswerAsync(GameLibraryEntry? game, TimeSpan wait)

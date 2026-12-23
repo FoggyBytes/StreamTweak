@@ -618,6 +618,54 @@ namespace StreamTweak
             return result;
         }
 
+        /// <summary>
+        /// 10.6.2: an app of apps.json whose name satisfies <paramref name="isIt"/>, as an entry good
+        /// enough to look its pictures up (<see cref="GameArt"/>): a Steam game when the entry says
+        /// which one, a bare name otherwise. Null when there is none or the file cannot be read.
+        /// Read only, and never added to StreamTweak's library.
+        /// </summary>
+        public static GameLibraryEntry? FindServerGame(Func<string, bool> isIt)
+        {
+            try
+            {
+                string? path = FindAppsJsonPath();
+                if (path == null || JsonNode.Parse(File.ReadAllText(path))?["apps"] is not JsonArray apps) return null;
+                foreach (var a in apps)
+                {
+                    string name = Text(a?["name"]);
+                    if (name.Trim().Length == 0 || !isIt(name)) continue;
+                    string? appId = SteamAppIdOf(a!);
+                    return new GameLibraryEntry { Name = name, Store = appId != null ? "Steam" : "", SteamAppId = appId };
+                }
+            }
+            catch (Exception ex) { DebugLogger.Log($"SunshineSync: apps.json not read for a game's pictures — {ex.Message}"); }
+            return null;
+        }
+
+        // The Steam app an entry stands for: "steam-id", as Vibeshine's and Vibepollo's own Steam sync
+        // writes it (read in steam_sync_policy.cpp, 2.24.41), our "_steam_appid", or the
+        // steam://rungameid/ address it starts. A non-Steam shortcut's rungameid is a 64-bit number,
+        // not an app: it does not parse as an int and is passed over.
+        private static string? SteamAppIdOf(JsonNode app)
+        {
+            foreach (string field in new[] { "steam-id", "_steam_appid" })
+                if (int.TryParse(Text(app[field]), out int id) && id > 0) return id.ToString();
+
+            var commands = new List<string> { Text(app["cmd"]) };
+            if (app["detached"] is JsonArray detached)
+                foreach (var d in detached) commands.Add(Text(d));
+            foreach (string c in commands)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(c, @"steam://(?:rungameid|run|launch)/(\d+)",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (m.Success && int.TryParse(m.Groups[1].Value, out int id) && id > 0) return id.ToString();
+            }
+            return null;
+        }
+
+        // A string or a number as text, anything else as "": the servers write ids both ways.
+        private static string Text(JsonNode? node) => node is JsonValue v ? v.ToString() : "";
+
         // ── Launch command helpers ────────────────────────────────────────────
 
         /// <summary>

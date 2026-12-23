@@ -5,6 +5,15 @@ StreamTweak - ChangeLog - Developed by FoggyBytes
 https://github.com/FoggyBytes/StreamTweak
 
 -------------------------------------------------------------
+Version 10.6.2 - "The Missing Logo Update" (23/12/2026)
+-------------------------------------------------------------
+
+Works with any StreamLight; StreamLight 9.0.0 or later shows the logos.
+
+🐛 BUG FIXES:
+• Missing logos for games StreamTweak did not add — a Steam game put in the streaming server's list by Vibepollo's or Vibeshine's own Steam sync, by Playnite or by hand showed its wallpaper in StreamLight but often its name instead of its logo; StreamTweak now finds the pictures of those games too, as long as the game is in the Steam library of this PC — thanks to @av1155 for the report
+
+-------------------------------------------------------------
 Version 10.6.1 - "The Fine Print Update" (22/12/2026)
 -------------------------------------------------------------
 

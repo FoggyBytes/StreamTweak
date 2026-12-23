@@ -49,8 +49,13 @@ namespace StreamTweak
             _bridge.LibraryProvider = AnswerLibrary;
             // 10.5.0: wallpaper and logo of a game of the library. 2 s of the client's 3: past
             // that the reply says "pending" and the lookup goes on for the next ask.
+            // 10.6.2 (StreamLight #66): a game the library does not hold is looked for among the
+            // server's own entries — Vibepollo's and Vibeshine's Steam sync, Playnite, added by hand.
+            // Only this PC can find the logo of a recent Steam game (GameArt.LocalSteamLogoHashes):
+            // a client left to search Steam by itself gets the wallpaper and no logo.
             _bridge.GameArtProvider = id => GameArt.AnswerAsync(
-                GameLibraryState.Current.Games.FirstOrDefault(g => GameId(g.Name) == id),
+                GameLibraryState.Current.Games.FirstOrDefault(g => GameId(g.Name) == id)
+                    ?? SunshineSync.FindServerGame(name => GameId(name) == id),
                 TimeSpan.FromMilliseconds(2000));
             // 10.0: the Library page on the host runs the same job, with the same refusals.
             AppStateService.Instance.LibrarySyncStarter  = () => StartLibrarySync("on this host");
