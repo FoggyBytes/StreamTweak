@@ -61,7 +61,18 @@ namespace StreamTweak.Views
             if ((sender as FrameworkElement)?.DataContext is LibraryRow row) await ViewModel.ActAsync(row);
         }
 
-        private async void AddGame_Click(object sender, RoutedEventArgs e) => await ViewModel.AddGameAsync();
+        private async void AddGame_Click(object sender, RoutedEventArgs e) => await ViewModel.AddGameAsync(async reason =>
+        {
+            var box = new TextBox { Header = reason, PlaceholderText = "Choose a different name", MinWidth = 340 };
+            var dialog = new ContentDialog
+            {
+                Title = "Add a game", Content = box, XamlRoot = XamlRoot,
+                PrimaryButtonText = "Add", CloseButtonText = "Cancel",
+                IsPrimaryButtonEnabled = false, DefaultButton = ContentDialogButton.Primary
+            };
+            box.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = box.Text.Trim().Length > 0;
+            return await dialog.ShowAsync() == ContentDialogResult.Primary ? box.Text.Trim() : null;
+        });
 
         // ── A game added by hand: picture and name (10.4.2) ──────────────────────────
 

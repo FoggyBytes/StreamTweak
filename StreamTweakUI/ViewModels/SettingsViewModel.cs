@@ -23,7 +23,7 @@ namespace StreamTweak.ViewModels
         public string AppVersion { get; } =
             Assembly.GetExecutingAssembly().GetName().Version is { } v
                 ? $"{v.Major}.{v.Minor}.{v.Build}"
-                : "10.6.2";
+                : "10.7.0";
 
         // ── Update notice (mirrors AppStateService) ───────────────────────────
         // Rebroadcasts the centralized GitHub-release poll into properties the
@@ -566,8 +566,8 @@ namespace StreamTweak.ViewModels
 
             _ = Task.Run(async () =>
             {
-                string result = await GameLibraryService.PerformSyncAsync();
-                DebugLogger.Log($"Settings: covers downloaded again — {result}");
+                var result = await GameLibraryService.PerformSyncAsync();
+                DebugLogger.Log($"Settings: cover refresh — {result.Summary}");
             });
         }
 

@@ -70,6 +70,7 @@ Everything below is in the current release, whichever version first introduced i
 - **Exclude** — a game stays in the list and out of the streaming server at every sync, whoever starts it; **Include again** brings it back
 - **Sync and restart** — the servers read their app list only when they start, so the sync restarts the streaming server's own service, through the LocalSystem service and Windows' service manager, and waits until it answers again. Refused while a device is streaming or a game it launched is still open
 - **Manual entries** — add any executable that was not detected, and keep it across re-syncs
+- *(10.7.0)* **A list that is never lost** — `apps.json` is read and checked before each change, only StreamTweak's own entries are touched, and the previous version stays beside it as `apps.json.streamtweak.bak`. A game on a disconnected drive keeps its place
 - **Host tile replacement** — swap the streaming server's Desktop and Steam tiles for bundled artwork, reversibly and with no UAC. They stay replaced: a server update reinstalls its own, and StreamTweak puts yours back
 
 **💡 Hue Sync** *(10.1.0)*
@@ -115,19 +116,14 @@ These cross the bridge and need both apps. The version shown is the **minimum St
 - **Touch keyboard** *(9.3.0+)* — with Mouse control on, the device's View button opens Windows' touch keyboard here and closes it again, over `KEYBOARD`. Windows has no shortcut for it; a device talking to an older host opens the classic On-Screen Keyboard instead
 - **Hue Sync** *(8.4.0+)* — StreamLight's Hue Sync tab reads the bridge's areas and who has the lights over `HUESYNC`, starts pairing with `HUEPAIR` and sets the two rules with `SETHUE`, with Host management; no address, key or area ever comes from the client. *Take back*, which restarts Hue Sync on the client, needs nothing from this host
 
-## ✨ What's New in 10.6.2 — "The Missing Logo Update"
+## ✨ What's New in 10.7.0 — "The Reliability Update"
 
-- **Logos for games StreamTweak did not add** — StreamLight now shows the logo of a Steam game listed by Vibepollo's or Vibeshine's own Steam sync, by Playnite or by hand, as long as the game is in the Steam library of this PC
+Works with any StreamLight.
 
-## ✨ What's New in 10.6.1 — "The Fine Print Update"
-
-- **The setup's page about StreamLight** — lists the features the two apps have together, Windows' touch keyboard included; StreamTweak itself is unchanged
-
-## ✨ What's New in 10.6.0 — "The Right Keys Update"
-
-Works with any StreamLight; StreamLight 9.3.0 uses it.
-
-- **Windows' touch keyboard from the controller** — while a device streams with Mouse control on, its View button opens the touch keyboard on this host and closes it again
+- **The streaming server's list is safe in every case** — checked before each change, with the previous version kept beside it as `apps.json.streamtweak.bak`; a damaged list is left as it is instead of being replaced
+- **A game that was not found is not a game uninstalled** — with a drive disconnected or a store that cannot be read, its games keep their place, their exclusions and their commands
+- **Games with the same name from different stores** — each has its own entry on the server, with the store added to its name
+- **Fixes** — sessions left unfinished in the history when two games shared a name, and Xbox games that did not start after a failed package lookup
 
 ## 🏗️ Architecture
 

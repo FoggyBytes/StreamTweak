@@ -43,7 +43,8 @@ namespace StreamTweak
         string? CustomWorkingDir = null,
         // 10.4.2: a picture chosen by the user for a game added by hand — full path, or null.
         // When it exists it is the game's image-path, whatever the cover cache holds.
-        string? CoverPath = null);
+        string? CoverPath = null,
+        string? ManualVariant = null);
 
     /// <summary>
     /// Scans installed game libraries on the local machine.
@@ -62,17 +63,37 @@ namespace StreamTweak
             "Steam Client",
         };
 
-
-        public static List<DiscoveredGame> ScanAll()
+        internal sealed class ScanReport
         {
-            var games = new List<DiscoveredGame>();
-            try { games.AddRange(ScanSteam()); }     catch { }
-            try { games.AddRange(ScanEpic()); }      catch { }
-            try { games.AddRange(ScanGog()); }       catch { }
-            try { games.AddRange(ScanUbisoft()); }   catch { }
-            try { games.AddRange(ScanXbox()); }        catch { }
-            try { games.AddRange(ScanBattleNet()); }  catch { }
-            try { games.AddRange(ScanEaApp()); }      catch { }
+            internal List<DiscoveredGame> Games { get; } = new();
+            internal HashSet<string> Complete { get; } = new(StringComparer.OrdinalIgnoreCase);
+            internal HashSet<string> Partial { get; } = new(StringComparer.OrdinalIgnoreCase);
+            internal HashSet<string> Libraries { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            internal HashSet<string> UncertainGames { get; } = new(StringComparer.OrdinalIgnoreCase);
+            internal HashSet<string> SteamLibraries { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+            internal void Read(string store, Func<ScanReport, IEnumerable<DiscoveredGame>> scan)
+            {
+                try { Games.AddRange(scan(this)); }
+                catch { Partial.Add(store); }
+                if (Partial.Contains(store)) Complete.Remove(store);
+            }
+
+            internal void Library(string path) => Libraries.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(path)));
+        }
+
+        internal static ScanReport Scan()
+        {
+            var report = new ScanReport();
+            var games = report.Games;
+            report.Read("Steam", ScanSteam);
+            report.Read("Epic Games", ScanEpic);
+            report.Read("GOG", ScanGog);
+            report.Read("Ubisoft Connect", ScanUbisoft);
+            report.Read("Xbox", ScanXbox);
+            report.Read("Battle.net", ScanBattleNet);
+            report.Read("EA App", ScanEaApp);
 
             // Post-scan: resolve authoritative display names from Windows "Installed Apps"
             // (the Uninstall registry). This fixes internal codenames (e.g. "ACMirage_plus"
@@ -108,7 +129,7 @@ namespace StreamTweak
             }
             catch { }
 
-            return games;
+            return report;
         }
 
         /// <summary>
@@ -169,7 +190,7 @@ namespace StreamTweak
 
         // ── Steam ─────────────────────────────────────────────────────────────
 
-        private static IEnumerable<DiscoveredGame> ScanSteam()
+        private static IEnumerable<DiscoveredGame> ScanSteam(ScanReport report)
         {
             string? steamPath = Registry.GetValue(
                 @"HKEY_CURRENT_USER\SOFTWARE\Valve\Steam", "SteamPath", null) as string;
@@ -181,34 +202,38 @@ namespace StreamTweak
             if (File.Exists(vdfPath))
             {
                 string content = File.ReadAllText(vdfPath);
+                if (content.Contains("\"path\"", StringComparison.OrdinalIgnoreCase) && content.TrimEnd().EndsWith('}'))
+                    report.Complete.Add("Steam");
+                else report.Partial.Add("Steam");
                 foreach (Match m in Regex.Matches(content, @"""path""\s+""([^""]+)"""))
                 {
                     string libPath = m.Groups[1].Value.Replace(@"\\", @"\");
                     string steamappsPath = Path.Combine(libPath, "steamapps");
-                    if (Directory.Exists(steamappsPath) &&
-                        !libraryPaths.Any(p => p.Equals(steamappsPath, StringComparison.OrdinalIgnoreCase)))
+                    if (!libraryPaths.Any(p => p.Equals(steamappsPath, StringComparison.OrdinalIgnoreCase)))
                         libraryPaths.Add(steamappsPath);
                 }
             }
 
             foreach (string libPath in libraryPaths)
             {
-                if (!Directory.Exists(libPath)) continue;
+                if (!Directory.Exists(libPath)) { report.Partial.Add("Steam"); continue; }
+                report.Library(Path.Combine(libPath, "common"));
+                report.SteamLibraries.Add(Path.GetFullPath(Path.Combine(libPath, "common")));
                 foreach (string acf in Directory.GetFiles(libPath, "appmanifest_*.acf"))
                 {
                     string content;
-                    try { content = File.ReadAllText(acf); } catch { continue; }
+                    try { content = File.ReadAllText(acf); } catch { report.Partial.Add("Steam"); continue; }
 
                     string? name      = ExtractVdfValue(content, "name");
                     string? appId     = ExtractVdfValue(content, "appid");
                     string? installDir = ExtractVdfValue(content, "installdir");
 
-                    if (string.IsNullOrWhiteSpace(name) || appId == null || installDir == null)
-                        continue;
+                    if (string.IsNullOrWhiteSpace(name) || string.IsNullOrWhiteSpace(appId) || string.IsNullOrWhiteSpace(installDir))
+                    { report.Partial.Add("Steam"); continue; }
 
                     string? stateFlagsStr = ExtractVdfValue(content, "StateFlags");
-                    if (int.TryParse(stateFlagsStr, out int stateFlags) && (stateFlags & 4) == 0)
-                        continue;
+                    if (!int.TryParse(stateFlagsStr, out int stateFlags) || (stateFlags & 4) == 0)
+                    { report.Partial.Add("Steam"); continue; }
 
                     if (_steamExclusions.Any(e => name.StartsWith(e, StringComparison.OrdinalIgnoreCase)))
                         continue;
@@ -240,12 +265,13 @@ namespace StreamTweak
 
         // ── Epic Games ────────────────────────────────────────────────────────
 
-        private static IEnumerable<DiscoveredGame> ScanEpic()
+        private static IEnumerable<DiscoveredGame> ScanEpic(ScanReport report)
         {
             string manifestDir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                 "Epic", "EpicGamesLauncher", "Data", "Manifests");
             if (!Directory.Exists(manifestDir)) yield break;
+            report.Complete.Add("Epic Games");
 
             foreach (string item in Directory.GetFiles(manifestDir, "*.item"))
             {
@@ -259,12 +285,12 @@ namespace StreamTweak
                     if (root.TryGetProperty("bIsApplication", out var isApp) && !isApp.GetBoolean())
                         continue;
 
-                    if (!root.TryGetProperty("DisplayName", out var nameEl)) continue;
-                    if (!root.TryGetProperty("LaunchExecutable", out var exeEl)) continue;
-                    if (!root.TryGetProperty("InstallLocation", out var locEl)) continue;
+                    if (!root.TryGetProperty("DisplayName", out var nameEl)) { report.Partial.Add("Epic Games"); continue; }
+                    if (!root.TryGetProperty("LaunchExecutable", out var exeEl)) { report.Partial.Add("Epic Games"); continue; }
+                    if (!root.TryGetProperty("InstallLocation", out var locEl)) { report.Partial.Add("Epic Games"); continue; }
 
                     string name = nameEl.GetString() ?? "";
-                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    if (string.IsNullOrWhiteSpace(name)) { report.Partial.Add("Epic Games"); continue; }
 
                     // CatalogItemId is used as StoreId for cover art lookup in catcache.bin
                     string? catalogItemId = root.TryGetProperty("CatalogItemId", out var cidEl)
@@ -293,7 +319,7 @@ namespace StreamTweak
                     game = new DiscoveredGame(name, "Epic Games", null, exePath, catalogItemId,
                                               InstallDir: installLocation, LaunchId: launchId);
                 }
-                catch { }
+                catch { report.Partial.Add("Epic Games"); }
 
                 if (game != null) yield return game;
             }
@@ -301,10 +327,11 @@ namespace StreamTweak
 
         // ── GOG ───────────────────────────────────────────────────────────────
 
-        private static IEnumerable<DiscoveredGame> ScanGog()
+        private static IEnumerable<DiscoveredGame> ScanGog(ScanReport report)
         {
             using var gamesKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\GOG.com\Games");
             if (gamesKey == null) yield break;
+            report.Complete.Add("GOG");
 
             foreach (string gameId in gamesKey.GetSubKeyNames())
             {
@@ -312,7 +339,7 @@ namespace StreamTweak
                 try
                 {
                     using var gameKey = gamesKey.OpenSubKey(gameId);
-                    if (gameKey == null) continue;
+                    if (gameKey == null) { report.UncertainGames.Add("GOG:" + gameId); continue; }
 
                     string? name = gameKey.GetValue("gameName") as string;
                     string? exe  = gameKey.GetValue("exe")      as string;
@@ -321,16 +348,17 @@ namespace StreamTweak
                     {
                         string? root = gameKey.GetValue("path") as string;
                         if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) root = Path.GetDirectoryName(exe);
-                        var behind = root != null ? GogGameBehindLauncher(root, gameId, exe) : null;
+                        var behind = root != null ? GogGameBehindLauncher(root, gameId, exe, report) : null;
                         game = new DiscoveredGame(name, "GOG", null, exe, gameId, // gameId = ProductId
                                                   InstallDir: Path.GetDirectoryName(exe),
                                                   GameExePath: behind?.Exe, GameWorkingDir: behind?.WorkingDir,
                                                   GameArguments: behind?.Arguments);
                     }
                 }
-                catch { }
+                catch { report.UncertainGames.Add("GOG:" + gameId); }
 
                 if (game != null) yield return game;
+                else report.UncertainGames.Add("GOG:" + gameId);
             }
         }
 
@@ -346,12 +374,11 @@ namespace StreamTweak
         /// installed one first, then the primary, then the first.</para>
         /// </summary>
         private static (string Exe, string WorkingDir, string? Arguments)? GogGameBehindLauncher(
-            string root, string gameId, string registryExe)
+            string root, string gameId, string registryExe, ScanReport report)
         {
             try
             {
                 string info = Path.Combine(root, $"goggame-{gameId}.info");
-                if (!File.Exists(info)) return null;
                 using var doc = JsonDocument.Parse(File.ReadAllText(info));
                 if (!doc.RootElement.TryGetProperty("playTasks", out var tasks) || tasks.ValueKind != JsonValueKind.Array)
                     return null;
@@ -396,12 +423,13 @@ namespace StreamTweak
                 var pick = games.OrderByDescending(g => g.Lang).ThenByDescending(g => g.Primary).First();
                 return (pick.Exe, pick.Dir, pick.Args);
             }
-            catch { return null; }
+            catch (FileNotFoundException) { return null; }
+            catch { report.UncertainGames.Add("GOG:" + gameId); return null; }
         }
 
         // ── Ubisoft Connect ───────────────────────────────────────────────────
 
-        private static IEnumerable<DiscoveredGame> ScanUbisoft()
+        private static IEnumerable<DiscoveredGame> ScanUbisoft(ScanReport report)
         {
             // Load proper game names from Ubisoft config file (best-effort)
             var ubisoftInfo = LoadUbisoftGameInfo();
@@ -409,6 +437,7 @@ namespace StreamTweak
             using var installsKey = Registry.LocalMachine.OpenSubKey(
                 @"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs");
             if (installsKey == null) yield break;
+            report.Complete.Add("Ubisoft Connect");
 
             foreach (string installId in installsKey.GetSubKeyNames())
             {
@@ -417,13 +446,13 @@ namespace StreamTweak
                 {
                     using var installKey = installsKey.OpenSubKey(installId);
                     string? installDir = installKey?.GetValue("InstallDir") as string;
-                    if (string.IsNullOrWhiteSpace(installDir) || !Directory.Exists(installDir)) continue;
+                    if (string.IsNullOrWhiteSpace(installDir) || !Directory.Exists(installDir)) { report.UncertainGames.Add("Ubisoft Connect:" + installId); continue; }
 
                     var exes = Directory.GetFiles(installDir, "*.exe", SearchOption.TopDirectoryOnly)
                         .Where(e => !IsUbisoftSystemExe(Path.GetFileName(e)))
                         .OrderByDescending(e => new FileInfo(e).Length)
                         .ToArray();
-                    if (exes.Length == 0) continue;
+                    if (exes.Length == 0) { report.UncertainGames.Add("Ubisoft Connect:" + installId); continue; }
 
                     // Prefer name from config file; fall back to FileVersionInfo.ProductName; last resort: exe filename
                     string name;
@@ -449,7 +478,7 @@ namespace StreamTweak
                     game = new DiscoveredGame(name, "Ubisoft Connect", null, exes[0], installId,
                                               InstallDir: installDir);
                 }
-                catch { }
+                catch { report.UncertainGames.Add("Ubisoft Connect:" + installId); }
 
                 if (game != null) yield return game;
             }
@@ -501,8 +530,11 @@ namespace StreamTweak
 
         // ── Xbox / Microsoft Store / Game Pass ────────────────────────────────
 
-        private static IEnumerable<DiscoveredGame> ScanXbox()
+        private static IEnumerable<DiscoveredGame> ScanXbox(ScanReport report)
         {
+            // Fresh lookup per scan. Even an exception halfway through enumeration cannot
+            // poison the next scan. Build it only on a PC with Xbox games.
+            var packages = new Lazy<Dictionary<string, string>>(() => XboxPackages(report, () => ReadPackages(report)));
             foreach (var drive in DriveInfo.GetDrives())
             {
                 if (drive.DriveType != DriveType.Fixed) continue;
@@ -529,46 +561,57 @@ namespace StreamTweak
                     string gamesDir = Path.Combine(drive.RootDirectory.FullName, relativePath).TrimEnd('\\');
                     if (!Directory.Exists(gamesDir)) continue;
 
+                    report.Library(gamesDir);
+                    report.Complete.Add("Xbox");
                     found = Directory.GetDirectories(gamesDir)
-                        .Select(TryReadXboxGame)
+                        .Select(folder => TryReadXboxGame(folder, packages, report))
                         .Where(g => g != null)
                         .Select(g => g!)
                         .ToArray();
                 }
-                catch { }
+                catch { report.Partial.Add("Xbox"); }
 
                 if (found != null)
                     foreach (var g in found) yield return g;
             }
         }
 
-        // Lazily-built lookup: PackageFamilyName → DisplayName from PackageManager
-        private static Dictionary<string, string>? _xboxPackageNames;
-
-        private static Dictionary<string, string> GetXboxPackageNames()
+        internal static Dictionary<string, string> XboxPackages(ScanReport report, Func<IEnumerable<(string Family, string Name)>> source)
         {
-            if (_xboxPackageNames != null) return _xboxPackageNames;
-            _xboxPackageNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var names = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                var pm = new Windows.Management.Deployment.PackageManager();
-                foreach (var pkg in pm.FindPackagesForUser(""))
-                {
-                    try
-                    {
-                        string? name = pkg.DisplayName;
-                        string? familyName = pkg.Id?.FamilyName;
-                        if (!string.IsNullOrWhiteSpace(name) && !string.IsNullOrWhiteSpace(familyName))
-                            _xboxPackageNames.TryAdd(familyName, name);
-                    }
-                    catch { }
-                }
+                foreach (var (family, name) in source())
+                    if (!string.IsNullOrWhiteSpace(family) && !string.IsNullOrWhiteSpace(name))
+                        names.TryAdd(family, name);
             }
-            catch { }
-            return _xboxPackageNames;
+            catch
+            {
+                names.Clear();
+                report.Partial.Add("Xbox");
+                report.Complete.Remove("Xbox");
+            }
+            return names;
         }
 
-        private static DiscoveredGame? TryReadXboxGame(string gameDir)
+        internal static IEnumerable<(string, string)> ReadablePackages<T>(IEnumerable<T> source,
+            Func<T, (string, string)> read, ScanReport report)
+        {
+            foreach (var package in source)
+            {
+                (string, string) pair;
+                try { pair = read(package); }
+                catch { report.Partial.Add("Xbox"); continue; }
+                yield return pair;
+            }
+        }
+
+        private static IEnumerable<(string, string)> ReadPackages(ScanReport report) =>
+            ReadablePackages(new Windows.Management.Deployment.PackageManager().FindPackagesForUser(""),
+                package => (package.Id.FamilyName, package.DisplayName), report);
+
+        private static DiscoveredGame? TryReadXboxGame(string gameDir,
+            Lazy<Dictionary<string, string>> packages, ScanReport report)
         {
             try
             {
@@ -586,7 +629,7 @@ namespace StreamTweak
                              ?? doc.Descendants("Identity").FirstOrDefault();
 
                 string? packageName = identity?.Attribute("Name")?.Value;
-                if (string.IsNullOrWhiteSpace(packageName)) return null;
+                if (string.IsNullOrWhiteSpace(packageName)) { report.Partial.Add("Xbox"); return null; }
 
                 // Resolve the actual game executable from <ExecutableList><Executable Name="..."/>.
                 // Falls back to the first .exe found in the config directory if absent.
@@ -632,26 +675,17 @@ namespace StreamTweak
 
                 // Resolve display name via PackageManager (handles ms-resource: references)
                 // Build PackageFamilyName from packageName: need publisher hash suffix.
-                // We look up by matching package names that START with the Identity.Name.
+                // Do not pick the first publisher, or mistake a longer package name for this one.
+                var matches = packages.Value.Where(p => p.Key.LastIndexOf('_') == packageName.Length
+                    && p.Key.StartsWith(packageName, StringComparison.OrdinalIgnoreCase)).Take(2).ToList();
                 string? displayName = null;
-                var pkgNames = GetXboxPackageNames();
-                foreach (var kvp in pkgNames)
+                if (matches.Count == 1)
                 {
-                    // PackageFamilyName format: "PackageName_publisherHash"
-                    if (kvp.Key.StartsWith(packageName, StringComparison.OrdinalIgnoreCase) &&
-                        (kvp.Key.Length == packageName.Length || kvp.Key[packageName.Length] == '_'))
-                    {
-                        displayName = kvp.Value;
-
-                        // Also use the full FamilyName for StoreId (needed for shell:appsFolder launch)
-                        string storeId = appId != null ? $"{kvp.Key}!{appId}" : kvp.Key;
-                        return new DiscoveredGame(displayName, "Xbox", null, configDir, storeId,
-                                                  InstallDir: configDir,
-                                                  ProcessName: processName);
-                    }
+                    var (family, title) = matches[0];
+                    return new DiscoveredGame(title, "Xbox", null, configDir, appId == null ? family : $"{family}!{appId}",
+                        InstallDir: configDir, ProcessName: processName);
                 }
 
-                // Fallback: ShellVisuals or directory name
                 if (string.IsNullOrWhiteSpace(displayName))
                 {
                     var shellVisuals = doc.Descendants(ns + "ShellVisuals").FirstOrDefault()
@@ -673,7 +707,7 @@ namespace StreamTweak
                                           InstallDir: configDir,
                                           ProcessName: processName);
             }
-            catch { return null; }
+            catch { report.Partial.Add("Xbox"); return null; }
         }
 
         // ── Battle.net ────────────────────────────────────────────────────────
@@ -706,7 +740,7 @@ namespace StreamTweak
             return File.Exists(fallback) ? fallback : null;
         }
 
-        private static IEnumerable<DiscoveredGame> ScanBattleNet()
+        private static IEnumerable<DiscoveredGame> ScanBattleNet(ScanReport report)
         {
             string aggPath = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
@@ -715,7 +749,7 @@ namespace StreamTweak
 
             JsonDocument doc;
             try { doc = JsonDocument.Parse(File.ReadAllText(aggPath)); }
-            catch { yield break; }
+            catch { report.Partial.Add("Battle.net"); yield break; }
 
             // Battle.net client exe — used only as fallback when icon_path is missing
             string? clientExeFallback = null;
@@ -726,11 +760,13 @@ namespace StreamTweak
                     installedEl.ValueKind != JsonValueKind.Array)
                     yield break;
 
+                report.Complete.Add("Battle.net");
                 foreach (var item in installedEl.EnumerateArray())
                 {
                     string? uid = item.TryGetProperty("product_id", out var pidEl)
                         ? pidEl.GetString() : null;
-                    if (string.IsNullOrWhiteSpace(uid) || _bnetSkip.Contains(uid)) continue;
+                    if (string.IsNullOrWhiteSpace(uid)) { report.Partial.Add("Battle.net"); continue; }
+                    if (_bnetSkip.Contains(uid)) continue;
 
                     string? name = item.TryGetProperty("name", out var nameEl)
                         ? nameEl.GetString() : null;
@@ -750,7 +786,7 @@ namespace StreamTweak
                     {
                         // Fallback: use the Battle.net client (lazy-resolved once)
                         clientExeFallback ??= FindBattleNetExe();
-                        if (string.IsNullOrEmpty(clientExeFallback)) continue;
+                        if (string.IsNullOrEmpty(clientExeFallback)) { report.Partial.Add("Battle.net"); continue; }
                         exePath = clientExeFallback;
                     }
 
@@ -778,7 +814,7 @@ namespace StreamTweak
 
         // ── EA App ────────────────────────────────────────────────────────────
 
-        private static IEnumerable<DiscoveredGame> ScanEaApp()
+        private static IEnumerable<DiscoveredGame> ScanEaApp(ScanReport report)
         {
             // EA App registers games in HKLM and/or HKCU, in both 64-bit and 32-bit views
             // (same approach as DLSS Swap: scan all 4 combinations)
@@ -791,12 +827,13 @@ namespace StreamTweak
             };
 
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            report.Complete.Add("EA App");
 
             foreach (var (hive, view) in registryRoots)
             {
                 using var baseKey = RegistryKey.OpenBaseKey(hive, view);
                 using var uninstallKey = baseKey.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall");
-                if (uninstallKey == null) continue;
+                if (uninstallKey == null) { report.Partial.Add("EA App"); continue; }
 
                 foreach (string subKeyName in uninstallKey.GetSubKeyNames())
                 {
@@ -816,7 +853,7 @@ namespace StreamTweak
                         string? displayName = appKey.GetValue("DisplayName") as string;
                         string? installPath = appKey.GetValue("InstallLocation") as string;
                         if (string.IsNullOrWhiteSpace(displayName) || string.IsNullOrWhiteSpace(installPath)) continue;
-                        if (!Directory.Exists(installPath)) continue;
+                        if (!Directory.Exists(installPath)) { report.Partial.Add("EA App"); continue; }
 
                         // Deduplicate across hives
                         if (!seen.Add(installPath)) continue;
@@ -832,7 +869,7 @@ namespace StreamTweak
                         game = new DiscoveredGame(displayName, "EA App", null, exePath, contentId,
                                                   InstallDir: installPath);
                     }
-                    catch { }
+                    catch { report.Partial.Add("EA App"); }
 
                     if (game != null) yield return game;
                 }

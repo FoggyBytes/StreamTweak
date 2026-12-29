@@ -5,6 +5,26 @@ StreamTweak - ChangeLog - Developed by FoggyBytes
 https://github.com/FoggyBytes/StreamTweak
 
 -------------------------------------------------------------
+Version 10.7.0 - "The Reliability Update" (29/12/2026)
+-------------------------------------------------------------
+
+Works with any StreamLight.
+
+🎮 GAME LIBRARY:
+• The streaming server's list is safe in every case — StreamTweak reads and checks apps.json before each change, touches only its own entries, and keeps the previous version beside it as apps.json.streamtweak.bak; a damaged list, or one another program is changing, is left as it is and the Library says so, while up to 10.6.2 a damaged one was replaced and your own entries were lost with it
+• A game that was not found is not a game uninstalled — with a drive disconnected or a store that cannot be read, its games keep their place in the Library and on the server, with their exclusions and commands; a store game uninstalled and installed again gets its own back too
+• Games with the same name from different stores — each has its own entry, with the store added to its name, instead of only the first one reaching the server
+• A Library with only games added by hand syncs too
+
+🐛 BUG FIXES:
+• Sessions left unfinished in the history — with two games of the same name in the Library, the end of a session could go unrecorded, with its games and covers
+• Xbox and Game Pass games that did not start — a failed lookup of the installed packages lasted until StreamTweak was restarted; it is made again at every sync, and an incomplete answer never replaces a command that works
+• Adding a game by hand said it was done even when the server's list had not changed
+
+🔒 SECURITY:
+• StreamTweakService no longer writes into apps.json whatever text it is sent — it replaces an existing list only with a valid one, and under ProgramData only for the streaming server that is really installed there
+
+-------------------------------------------------------------
 Version 10.6.2 - "The Missing Logo Update" (23/12/2026)
 -------------------------------------------------------------
 

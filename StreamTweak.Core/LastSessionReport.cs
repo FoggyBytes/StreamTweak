@@ -101,8 +101,7 @@ namespace StreamTweak
             Dictionary<string, GameLibraryEntry> live;
             try
             {
-                live = GameLibraryState.Current.Games
-                    .ToDictionary(g => g.Name, g => g, StringComparer.OrdinalIgnoreCase);
+                live = GameLibraryState.Current.UniqueNames();
             }
             catch
             {
@@ -140,8 +139,7 @@ namespace StreamTweak
             {
                 try
                 {
-                    live = GameLibraryState.Current.Games
-                        .ToDictionary(g => g.Name, g => g, StringComparer.OrdinalIgnoreCase);
+                    live = GameLibraryState.Current.UniqueNames();
                 }
                 catch { return null; }
             }

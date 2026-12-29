@@ -742,8 +742,7 @@ namespace StreamTweak
                     .Select(g => g.Name)
                     .ToList();
 
-                var gameMap    = GameLibraryState.Current.Games
-                    .ToDictionary(g => g.Name, g => g, StringComparer.OrdinalIgnoreCase);
+                var gameMap    = GameLibraryState.Current.UniqueNames();
                 var coverPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                 foreach (var name in fakeGames)
                 {

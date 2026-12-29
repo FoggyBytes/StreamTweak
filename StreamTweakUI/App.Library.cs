@@ -53,10 +53,13 @@ namespace StreamTweak
             // server's own entries — Vibepollo's and Vibeshine's Steam sync, Playnite, added by hand.
             // Only this PC can find the logo of a recent Steam game (GameArt.LocalSteamLogoHashes):
             // a client left to search Steam by itself gets the wallpaper and no logo.
-            _bridge.GameArtProvider = id => GameArt.AnswerAsync(
-                GameLibraryState.Current.Games.FirstOrDefault(g => GameId(g.Name) == id)
-                    ?? SunshineSync.FindServerGame(name => GameId(name) == id),
-                TimeSpan.FromMilliseconds(2000));
+            _bridge.GameArtProvider = id =>
+            {
+                var matches = GameLibraryState.Current.Games.Where(g => GameId(g.Name) == id).Take(2).ToList();
+                var game = matches.Count == 0 ? SunshineSync.FindServerGame(name => GameId(name) == id)
+                         : matches.Count == 1 ? matches[0] : null;
+                return GameArt.AnswerAsync(game, TimeSpan.FromMilliseconds(2000));
+            };
             // 10.0: the Library page on the host runs the same job, with the same refusals.
             AppStateService.Instance.LibrarySyncStarter  = () => StartLibrarySync("on this host");
             // Clear library: the same job with a different first step, from the host only — the
@@ -124,7 +127,7 @@ namespace StreamTweak
             bool running = phase is "scanning" or "writing" or "stopping" or "starting" or "waiting";
 
             var games = new JsonArray();
-            foreach (var g in state.Games)
+            foreach (var g in state.UniqueNames().Values)
                 games.Add(new JsonObject
                 {
                     ["id"] = GameId(g.Name), ["name"] = g.Name, ["store"] = g.Store,
@@ -181,8 +184,8 @@ namespace StreamTweak
                 string? path = SunshineSync.FindAppsJsonPath();
                 if (path == null) return names;
                 if (JsonNode.Parse(File.ReadAllText(path))?["apps"] is JsonArray apps)
-                    foreach (var a in apps)
-                        if (a?["_streamtweak_managed"] == null && a?["name"]?.GetValue<string>() is string n)
+                    foreach (var a in apps.OfType<JsonObject>())
+                        if (SunshineSync.ServerOwned(a) && a["name"] is JsonValue value && value.TryGetValue<string>(out var n))
                             names.Add(n);
             }
             catch { }
@@ -240,25 +243,13 @@ namespace StreamTweak
                 static HashSet<string> Listed() => new(GameLibraryState.Current.Games
                     .Where(g => g.Enabled).Select(g => g.Name), StringComparer.OrdinalIgnoreCase);
                 var before = Listed();
-                if (clear)
+                string expectedPath = Path.Combine(svc.InstallDir, "config", "apps.json");
+                var result = clear ? await GameLibraryService.ClearAsync(expectedPath)
+                                   : await GameLibraryService.PerformSyncAsync(expectedPath);
+                if (!result.CanRestart)
                 {
-                    // 1-2. Clear library: everything StreamTweak wrote leaves the server's list.
-                    if (await GameLibraryService.ClearAsync() is string failure)
-                    {
-                        LibraryEnd("failed", failure);
-                        return;
-                    }
-                }
-                else
-                {
-                    // 1-2. The sync — excluded games stay out.
-                    string result = await GameLibraryService.PerformSyncAsync();
-                    // PerformSyncAsync reports in prose; a finished sync is the one that says "Done".
-                    if (!result.StartsWith("Done", StringComparison.Ordinal))
-                    {
-                        LibraryEnd("failed", result.Split('\n')[0]);
-                        return;
-                    }
+                    LibraryEnd("failed", result.Summary.Split('\n')[0]);
+                    return;
                 }
                 LibraryPhase("writing");
                 var after = Listed();
@@ -269,6 +260,12 @@ namespace StreamTweak
                 }
 
                 // 3-4. The restart, by the service. A client may have connected during the scan.
+                var current = StreamingServer.ServiceFor(expectedPath);
+                if (current?.Name != svc.Name)
+                {
+                    LibraryEnd("failed", "The streaming server changed. Nothing was restarted.");
+                    return;
+                }
                 if (LogParser.HasActiveStreamSockets())
                 {
                     LibraryEnd("failed", "streaming");
@@ -296,7 +293,12 @@ namespace StreamTweak
                 var limit = DateTime.UtcNow + LibraryRestartLimit;
                 while (DateTime.UtcNow < limit)
                 {
-                    if (StreamingServer.IsAnswering(svc)) { LibraryEnd("done"); return; }
+                    if (StreamingServer.IsAnswering(svc))
+                    {
+                        GameLibraryService.Restarted(result.Revision);
+                        LibraryEnd("done", result.Warning);
+                        return;
+                    }
                     await Task.Delay(1000);
                 }
                 LibraryEnd("failed", "no answer");

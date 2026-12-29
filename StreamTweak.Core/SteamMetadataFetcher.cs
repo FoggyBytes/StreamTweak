@@ -35,7 +35,9 @@ namespace StreamTweak
         {
             var stateByAppId = existingEntries
                 .Where(e => e.SteamAppId != null)
-                .ToDictionary(e => e.SteamAppId!, StringComparer.OrdinalIgnoreCase);
+                .GroupBy(e => e.SteamAppId!, StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() == 1)
+                .ToDictionary(group => group.Key, group => group.Single(), StringComparer.OrdinalIgnoreCase);
 
             // Separate Steam vs non-Steam
             var result = new List<DiscoveredGame>();

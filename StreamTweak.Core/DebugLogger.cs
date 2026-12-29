@@ -30,11 +30,11 @@ namespace StreamTweak
         // path without letting the file overshoot the cap by more than this.
         private const long SizeCheckInterval = 32 * 1024;
 
-        private static readonly string LogPath = Path.Combine(
+        internal static string LogPath { get; private set; } = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "StreamTweak", "debug.log");
 
-        private static readonly string PreviousLogPath = LogPath + ".1";
+        private static string PreviousLogPath => LogPath + ".1";
 
         private static readonly object _logLock = new();
 
@@ -56,6 +56,23 @@ namespace StreamTweak
         /// high-frequency paths that historically accounted for ~99% of the file.
         /// </summary>
         public static bool VerboseEnabled { get; set; }
+
+        /// <summary>
+        /// Sends every later line to another file (10.7.0). For tests/StreamTweak.Tests only: the
+        /// code under test logs, and a run must never write into the user's real debug.log. Internal
+        /// on purpose — nothing in StreamTweak calls it, so the app always logs where it always did.
+        /// </summary>
+        internal static void RedirectTo(string path)
+        {
+            lock (_logLock)
+            {
+                LogPath = path;
+                _directoryChecked = false;
+                _bytesSinceSizeCheck = 0;
+                _sizeEverChecked = false;
+                _rollSuppressedUntilUtc = DateTime.MinValue;
+            }
+        }
 
         /// <summary>Empties the log and drops the rolled one (Settings → Data → Delete logs and
         /// cache, 04/12/2026). The current file is emptied rather than deleted, under the same lock

@@ -335,8 +335,7 @@ namespace StreamTweak.ViewModels
                 {
                     try
                     {
-                        var entry = GameLibraryState.Current.Games.FirstOrDefault(g =>
-                            string.Equals(g.Name, game, StringComparison.OrdinalIgnoreCase));
+                        GameLibraryState.Current.UniqueNames().TryGetValue(game, out var entry);
                         if (entry?.CoverImagePath != null && File.Exists(entry.CoverImagePath)) cover = entry.CoverImagePath;
                     }
                     catch { }

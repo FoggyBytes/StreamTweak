@@ -29,7 +29,7 @@ The service accepts requests only through a local named pipe (`StreamTweakServic
 | Operation | What it may touch |
 |---|---|
 | Set the link speed | The `*SpeedDuplex` property of an existing network adapter — only to a value its driver lists — then restarts that adapter |
-| Write a streaming server's `apps.json` | Only a file named `apps.json` inside a `Sunshine`, `Apollo`, `Vibeshine` or `Vibepollo` folder under Program Files or ProgramData |
+| Replace the streaming server's `apps.json` | Only an existing valid `apps.json` below a supported server folder under Program Files or ProgramData. ProgramData also requires the installed service's exact configuration path and a check for file and directory links. |
 | Swap / restore the host's tile pictures | Only `desktop.png` and `steam.png` in the `assets` folder of one of those servers, keeping a backup of the originals — and only with the two pictures StreamTweak installs beside the service |
 | Scan for and install Windows updates | Through the Windows Update Agent, only when asked |
 | Read GPU power | Read-only NVIDIA readings (NVML) for the session history; it never sets a limit |
@@ -61,7 +61,13 @@ StreamLight 8.0's *Library* tab can ask the host to sync its game library and re
 - `ERR_BUSY` — a sync or a restart is already under way (up to 10.4.4 also when one had finished less than two minutes ago; from 10.5.0 nothing waits, and within that time both the host's Library page and StreamLight say so and ask for a confirmation — every run still needs the signature, Host management and the user's confirmation on the client);
 - `ERR_NO_SERVER` — no streaming server found, or its service does not pass the checks below.
 
-**What the sync does.** The automatic sync, not the manual one: games excluded on the host stay excluded. It writes `apps.json` through the existing service operation, which accepts only that file in a server's folder.
+**How the Library updates the server list in 10.7.0**
+
+The host keeps excluded games out of the list and preserves entries when a scan cannot establish that the game was removed. It reads a UTF-8 document up to 4 MiB and validates the structure before changing it. The writer compares the source hash again before replacement, keeps a backup of the preceding version and reports an unfinished backup separately. An invalid document is left in place for manual review. An explicit conflict can trigger one fresh calculation if the intended change still applies. Independent editors can still overwrite a file after our last check.
+
+The tray app uses its own Windows account for user files. Privileged updates use `REPLACEAPPSJSON` on the local pipe. The service validates the destination independently. Under ProgramData, a directory name alone is insufficient. A link or an inconclusive installation check stops the update. A custom installation name outside the supported set receives no elevation. The tray app never retries a refused service write with local file access.
+
+Update the tray app and service together. The new service rejects the former `WRITEFILE` command. An older service cannot perform the new replacement. An uncertain reply is reported and prevents automatic restart. The StreamLight protocol is unchanged.
 
 **What the service will restart.** The tray app asks the service for a restart through the named pipe — as for every service operation, only `StreamTweakUI.exe` installed next to the service is answered. The request names one of two fixed services, `SunshineService` (Sunshine, Vibeshine) or `ApolloService` (Apollo, Vibepollo); the service then checks, itself and before touching anything, that:
 

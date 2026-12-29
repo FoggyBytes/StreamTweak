@@ -4,82 +4,43 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Microsoft.Win32;
 
 namespace StreamTweak
 {
     /// <summary>
     /// Synchronises the local game library with Sunshine's apps.json.
     ///
-    /// Strategy:
-    ///   • Apps created by StreamTweak are marked with "output": "streamtweak-managed".
-    ///   • Manual apps (any other output value) are never touched.
-    ///   • On each sync: managed apps whose games are no longer installed are removed;
-    ///     newly discovered games are added; existing managed apps are updated (cover art).
+    /// StreamTweak's own entries carry "_streamtweak_managed"; every other entry is the server's or the user's
+    /// and is never touched. How the list is changed is in SunshineSync.Edit.cs.
     ///
     /// Note: Sunshine reads apps.json on startup and when its own UI saves changes.
     /// If Sunshine is running, a Sunshine UI save may overwrite our changes.
     /// Restarting Sunshine after sync is recommended for changes to take effect immediately.
     /// </summary>
-    public static class SunshineSync
+    public static partial class SunshineSync
     {
         // Custom field used to identify apps managed by StreamTweak.
         // Using a dedicated boolean field avoids collision with any Sunshine-native field.
         private const string MANAGED_FIELD = "_streamtweak_managed";
 
-
         // ── Path discovery ────────────────────────────────────────────────────
 
         private static readonly string[] _knownAppNames = { "Sunshine", "Apollo", "Vibeshine", "Vibepollo" };
 
+        /// <summary>
+        /// The streaming server's apps.json; null when there is none. When the place that comes first cannot be
+        /// looked into it is that one's path, so that reading it says why (<see cref="Locate()"/>).
+        /// </summary>
         public static string? FindAppsJsonPath()
         {
-            string appData    = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string localApp   = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string progData   = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-            string progFiles  = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            string progFiles86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-
-            foreach (string app in _knownAppNames)
-            {
-                var candidates = new[]
-                {
-                    Path.Combine(appData,     app, "config", "apps.json"),
-                    Path.Combine(appData,     app, "apps.json"),
-                    Path.Combine(localApp,    app, "config", "apps.json"),
-                    Path.Combine(localApp,    app, "apps.json"),
-                    Path.Combine(progData,    app, "config", "apps.json"),
-                    Path.Combine(progData,    app, "apps.json"),
-                    Path.Combine(progFiles,   app, "config", "apps.json"),
-                    Path.Combine(progFiles86, app, "config", "apps.json"),
-                };
-
-                foreach (var candidate in candidates)
-                    if (File.Exists(candidate)) return candidate;
-            }
-
-            // Registry fallback
-            foreach (string app in _knownAppNames)
-            {
-                try
-                {
-                    string? installDir =
-                        Registry.LocalMachine.OpenSubKey($@"SOFTWARE\{app}")
-                            ?.GetValue("InstallLocation") as string
-                        ?? Registry.LocalMachine.OpenSubKey($@"SOFTWARE\WOW6432Node\{app}")
-                            ?.GetValue("InstallLocation") as string;
-
-                    if (!string.IsNullOrEmpty(installDir))
-                    {
-                        string candidate = Path.Combine(installDir, "config", "apps.json");
-                        if (File.Exists(candidate)) return candidate;
-                    }
-                }
-                catch { }
-            }
-
-            return null;
+            var (place, path, why) = Locate();
+            // Once for each reason: this is asked every few seconds while a Library page is open.
+            string said = place == AppsJsonPlace.Unsure ? why : "";
+            if (said.Length > 0 && said != _lastWhy) DebugLogger.Log($"SunshineSync: apps.json — {said}");
+            _lastWhy = said;
+            return path;
         }
+        private static string _lastWhy = "";
 
         /// <summary>
         /// Resolves a launched executable path (from the server log's "Executing:" line) to the
@@ -214,172 +175,6 @@ namespace StreamTweak
             return s;
         }
 
-        // ── Sync ─────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Reads apps.json, updates the managed section, writes it back.
-        /// </summary>
-        /// <param name="appsJsonPath">Full path to Sunshine's apps.json.</param>
-        /// <param name="games">Current list of discovered installed games.</param>
-        /// <param name="coverDir">Directory containing cached cover art images.</param>
-        /// <returns>(added, removed) counts.</returns>
-        public static (int added, int removed, string? writeError) Sync(
-            string appsJsonPath,
-            IReadOnlyList<DiscoveredGame> games,
-            string coverDir)
-        {
-            // Read existing file (or start fresh)
-            string existingJson = "{}";
-            if (File.Exists(appsJsonPath))
-            {
-                try { existingJson = File.ReadAllText(appsJsonPath); }
-                catch { }
-            }
-
-            JsonObject doc;
-            JsonArray appsArray;
-            try
-            {
-                doc = JsonNode.Parse(existingJson) as JsonObject ?? new JsonObject();
-                appsArray = doc["apps"] as JsonArray ?? new JsonArray();
-            }
-            catch
-            {
-                doc = new JsonObject();
-                appsArray = new JsonArray();
-            }
-
-            // Separate manual vs managed entries
-            var manualApps  = new List<JsonNode>();
-            var managedApps = new List<JsonNode>();
-
-            foreach (var entry in appsArray)
-            {
-                if (entry == null) continue;
-                bool isManaged = entry[MANAGED_FIELD]?.GetValue<bool>() == true
-                             || (entry["output"]?.GetValue<string>() == "streamtweak-managed"); // legacy
-                if (isManaged)
-                    managedApps.Add(entry);
-                else
-                    manualApps.Add(entry);
-            }
-
-            // Build lookups for existing managed entries — safe against duplicates in apps.json.
-            // Primary key: _steam_appid (survives renames).
-            // Secondary key: name (non-Steam games, or legacy entries without _steam_appid).
-            var existingByAppId = new Dictionary<string, JsonNode>(StringComparer.OrdinalIgnoreCase);
-            var existingByName  = new Dictionary<string, JsonNode>(StringComparer.OrdinalIgnoreCase);
-            foreach (var entry in managedApps)
-            {
-                string? appId = entry["_steam_appid"]?.GetValue<string>();
-                string  name  = entry["name"]?.GetValue<string>() ?? "";
-                if (!string.IsNullOrEmpty(appId) && !existingByAppId.ContainsKey(appId))
-                    existingByAppId[appId] = entry;
-                if (!string.IsNullOrEmpty(name) && !existingByName.ContainsKey(name))
-                    existingByName[name] = entry;
-            }
-
-            // Names already taken by a manual app
-            var manualNames = new HashSet<string>(
-                manualApps.Select(a => a["name"]?.GetValue<string>() ?? ""),
-                StringComparer.OrdinalIgnoreCase);
-
-            // Build new managed list
-            var newManaged  = new List<JsonNode>();
-            var usedEntries = new HashSet<JsonNode>(ReferenceEqualityComparer.Instance);
-            int added = 0;
-
-            foreach (var game in games)
-            {
-                if (manualNames.Contains(game.Name)) continue;
-
-                string coverPath  = CoverArtFetcher.GetCachedPath(game, coverDir) ?? "";
-                BuildLaunchCommand(game, out string cmd, out string detached, out string workingDir);
-
-                // Match by AppId first (stable across renames), then fall back to name
-                JsonNode? existing = null;
-                if (game.SteamAppId != null)
-                    existingByAppId.TryGetValue(game.SteamAppId, out existing);
-                if (existing == null)
-                    existingByName.TryGetValue(game.Name, out existing);
-
-                if (existing != null && !usedEntries.Contains(existing))
-                {
-                    // Update all mutable fields.
-                    // Setting ["name"] propagates user renames from StreamTweak → Sunshine.
-                    existing["name"]         = game.Name;
-                    existing["cmd"]          = cmd;
-                    existing["working-dir"]  = workingDir;
-                    existing["_steam_appid"] = game.SteamAppId;
-                    existing["detached"]     = string.IsNullOrEmpty(detached)
-                        ? new JsonArray()
-                        : new JsonArray(JsonValue.Create(detached));
-                    if (!string.IsNullOrEmpty(coverPath))
-                        existing["image-path"] = coverPath;
-                    // Backfill id/uuid if missing; migrate legacy output marker
-                    if (existing["id"] == null)
-                        existing["id"] = StableAppId(game.Name);
-                    if (existing["uuid"] == null)
-                        existing["uuid"] = Guid.NewGuid().ToString("D").ToUpperInvariant();
-                    if (existing["output"]?.GetValue<string>() == "streamtweak-managed")
-                        existing.AsObject().Remove("output");
-                    existing[MANAGED_FIELD] = true;
-                    newManaged.Add(existing);
-                    usedEntries.Add(existing);
-                }
-                else if (existing == null)
-                {
-                    // Genuinely new game
-                    var newEntry = new JsonObject
-                    {
-                        [MANAGED_FIELD]  = true,
-                        ["id"]           = StableAppId(game.Name),
-                        ["uuid"]         = Guid.NewGuid().ToString("D").ToUpperInvariant(),
-                        ["_steam_appid"] = game.SteamAppId,
-                        ["name"]         = game.Name,
-                        ["cmd"]          = cmd,
-                        ["image-path"]   = coverPath,
-                        ["working-dir"]  = workingDir,
-                        ["prep-cmd"]     = new JsonArray(),
-                        ["detached"]     = string.IsNullOrEmpty(detached)
-                            ? new JsonArray()
-                            : new JsonArray(JsonValue.Create(detached)),
-                    };
-                    newManaged.Add(newEntry);
-                    usedEntries.Add(newEntry);
-                    added++;
-                }
-                // else: duplicate game in gamesToSync (same entry already processed) — skip
-            }
-
-            int removed = managedApps.Count(a => !usedEntries.Contains(a));
-
-            // Rebuild apps array: manual first, then managed
-            var finalApps = new JsonArray();
-            foreach (var app in manualApps)  finalApps.Add(app?.DeepClone());
-            foreach (var app in newManaged)   finalApps.Add(app?.DeepClone());
-
-            doc["apps"] = finalApps;
-
-            // Write back — route through StreamTweakService (LocalSystem) so we can write
-            // to protected paths like C:\Program Files\Sunshine\config\apps.json.
-            string newJson = doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-
-            bool written = SpeedChanger.WriteAppsJson(appsJsonPath, newJson);
-            if (!written)
-            {
-                // Service unavailable (dev environment) — try direct write as fallback
-                try
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(appsJsonPath)!);
-                    File.WriteAllText(appsJsonPath, newJson, System.Text.Encoding.UTF8);
-                }
-                catch (Exception ex) { return (0, 0, ex.Message); }
-            }
-
-            return (added, removed, null);
-        }
-
         // ── Helpers ───────────────────────────────────────────────────────────
 
         /// <summary>
@@ -397,185 +192,6 @@ namespace StreamTweak
             }
             // Clamp to positive 31-bit range to match Sunshine's signed-int app IDs
             return (hash & 0x7FFFFFFFu).ToString();
-        }
-
-        // ── Clear ─────────────────────────────────────────────────────────────
-
-        /// <summary>
-        /// Removes all StreamTweak-managed entries from apps.json, leaving the server's own entries
-        /// (Desktop, Steam Big Picture…) untouched. 10.0: back for the Library's Clear library.
-        /// Returns null on success, or an error string if the file could not be written.
-        /// </summary>
-        public static string? ClearAll(string appsJsonPath)
-        {
-            if (!File.Exists(appsJsonPath)) return null;
-
-            string existingJson;
-            try { existingJson = File.ReadAllText(appsJsonPath); }
-            catch (Exception ex) { return ex.Message; }
-
-            JsonObject doc;
-            JsonArray appsArray;
-            try
-            {
-                doc = JsonNode.Parse(existingJson) as JsonObject ?? new JsonObject();
-                appsArray = doc["apps"] as JsonArray ?? new JsonArray();
-            }
-            catch { return null; }
-
-            var manualApps = appsArray
-                .Where(e => e != null
-                         && e[MANAGED_FIELD]?.GetValue<bool>() != true
-                         && e["output"]?.GetValue<string>() != "streamtweak-managed")
-                .ToList();
-
-            var finalApps = new JsonArray();
-            foreach (var app in manualApps)
-                finalApps.Add(app?.DeepClone());
-            doc["apps"] = finalApps;
-
-            string newJson = doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-
-            bool written = SpeedChanger.WriteAppsJson(appsJsonPath, newJson);
-            if (!written)
-            {
-                try
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(appsJsonPath)!);
-                    File.WriteAllText(appsJsonPath, newJson, System.Text.Encoding.UTF8);
-                }
-                catch (Exception ex) { return ex.Message; }
-            }
-
-            return null;
-        }
-
-        // ── Add single app ───────────────────────────────────────────────
-
-        /// <summary>
-        /// Adds a single game to Sunshine's apps.json without touching any existing entries.
-        /// Returns null on success, or an error string on write failure.
-        /// </summary>
-        public static string? AddApp(string appsJsonPath, DiscoveredGame game, string coverDir)
-        {
-            string existingJson = "{}";
-            if (File.Exists(appsJsonPath))
-            {
-                try { existingJson = File.ReadAllText(appsJsonPath); }
-                catch { }
-            }
-
-            JsonObject doc;
-            JsonArray appsArray;
-            try
-            {
-                doc = JsonNode.Parse(existingJson) as JsonObject ?? new JsonObject();
-                appsArray = doc["apps"] as JsonArray ?? new JsonArray();
-            }
-            catch
-            {
-                doc = new JsonObject();
-                appsArray = new JsonArray();
-            }
-
-            // Prevent duplicates: if any entry (managed or manual) with this name already exists, skip.
-            foreach (var entry in appsArray)
-            {
-                if (entry == null) continue;
-                if (string.Equals(entry["name"]?.GetValue<string>(), game.Name,
-                        StringComparison.OrdinalIgnoreCase))
-                    return null; // already present — nothing to add
-            }
-
-            string coverPath  = CoverArtFetcher.GetCachedPath(game, coverDir) ?? "";
-            BuildLaunchCommand(game, out string cmd, out string detached, out string workingDir);
-
-            var newEntry = new JsonObject
-            {
-                [MANAGED_FIELD]  = true,
-                ["id"]           = StableAppId(game.Name),
-                ["uuid"]         = Guid.NewGuid().ToString("D").ToUpperInvariant(),
-                ["name"]         = game.Name,
-                ["cmd"]          = cmd,
-                ["image-path"]   = coverPath,
-                ["working-dir"]  = workingDir,
-                ["prep-cmd"]     = new JsonArray(),
-                ["detached"]     = string.IsNullOrEmpty(detached)
-                    ? new JsonArray()
-                    : new JsonArray(JsonValue.Create(detached)),
-            };
-
-            appsArray.Add(newEntry);
-            doc["apps"] = appsArray;
-
-            string newJson = doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-
-            bool written = SpeedChanger.WriteAppsJson(appsJsonPath, newJson);
-            if (!written)
-            {
-                try
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(appsJsonPath)!);
-                    File.WriteAllText(appsJsonPath, newJson, System.Text.Encoding.UTF8);
-                }
-                catch (Exception ex) { return ex.Message; }
-            }
-
-            return null;
-        }
-
-        // ── Remove single app ─────────────────────────────────────────────
-
-        /// <summary>
-        /// Removes a single StreamTweak-managed entry from apps.json by name.
-        /// Returns null on success, or an error string on write failure.
-        /// </summary>
-        public static string? RemoveApp(string appsJsonPath, string gameName)
-        {
-            if (!File.Exists(appsJsonPath)) return null;
-
-            string existingJson;
-            try { existingJson = File.ReadAllText(appsJsonPath); }
-            catch (Exception ex) { return ex.Message; }
-
-            JsonObject doc;
-            JsonArray appsArray;
-            try
-            {
-                doc = JsonNode.Parse(existingJson) as JsonObject ?? new JsonObject();
-                appsArray = doc["apps"] as JsonArray ?? new JsonArray();
-            }
-            catch { return null; }
-
-            var kept = new JsonArray();
-            foreach (var entry in appsArray)
-            {
-                if (entry == null) continue;
-                bool isManaged = entry[MANAGED_FIELD]?.GetValue<bool>() == true
-                              || entry["output"]?.GetValue<string>() == "streamtweak-managed";
-                string? name = entry["name"]?.GetValue<string>();
-
-                if (isManaged && name != null && name.Equals(gameName, StringComparison.OrdinalIgnoreCase))
-                    continue; // skip this one — it's the entry to remove
-
-                kept.Add(entry.DeepClone());
-            }
-
-            doc["apps"] = kept;
-            string newJson = doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-
-            bool written = SpeedChanger.WriteAppsJson(appsJsonPath, newJson);
-            if (!written)
-            {
-                try
-                {
-                    Directory.CreateDirectory(Path.GetDirectoryName(appsJsonPath)!);
-                    File.WriteAllText(appsJsonPath, newJson, System.Text.Encoding.UTF8);
-                }
-                catch (Exception ex) { return ex.Message; }
-            }
-
-            return null;
         }
 
         // ── What apps.json says (10.0) ────────────────────────────────────────
@@ -596,25 +212,33 @@ namespace StreamTweak
         /// command from here and Play runs it, so the page can never show one thing while the
         /// server runs another. Empty when the file cannot be read.
         /// </summary>
-        public static Dictionary<string, AppCommand> ReadCommands(string appsJsonPath)
+        public static Dictionary<string, AppCommand> ReadCommands(string appsJsonPath, GameLibraryState? state = null)
         {
             var result = new Dictionary<string, AppCommand>(StringComparer.OrdinalIgnoreCase);
             try
             {
-                if (JsonNode.Parse(File.ReadAllText(appsJsonPath))?["apps"] is not JsonArray apps) return result;
-                foreach (var a in apps)
+                var snapshot = AppsJsonFile.Read(appsJsonPath);
+                if (!snapshot.IsValid || JsonNode.Parse(snapshot.Text)?["apps"] is not JsonArray apps) return result;
+                var unique = state?.UniqueNames();
+                foreach (var group in apps.OfType<JsonObject>().GroupBy(a => TextOf(a["name"])?.Trim(), StringComparer.OrdinalIgnoreCase))
                 {
-                    if (a?["name"]?.GetValue<string>() is not string name) continue;
-                    var detached = new List<string>();
-                    if (a["detached"] is JsonArray d)
-                        foreach (var x in d)
-                            if (x?.GetValue<string>() is string c && c.Trim().Length > 0) detached.Add(c.Trim());
-                    result[name] = new AppCommand(name,
-                        (a["cmd"]?.GetValue<string>() ?? "").Trim(), detached,
-                        a["working-dir"]?.GetValue<string>() ?? "");
+                    if (group.Key is not { Length: > 0 } name || group.Count() != 1) continue;
+                    var row = group.Single();
+                    if (OwnerOf(row) != Owner.Ours || Detached(row["detached"]) is not { } commands ||
+                        TextOf(row["cmd"]) is not { } cmd || TextOf(row["working-dir"]) is not { } dir) continue;
+                    if (unique != null)
+                    {
+                        if (!unique.TryGetValue(name, out var game)) continue;
+                        var item = Settle(game.ToLaunchGame());
+                        var entry = new Entry(0, row);
+                        if (row.ContainsKey(Identity) ? TextOf(row[Identity]) != item.Key
+                            : SpeaksAgainst(entry, item) || !Recognized(entry, item)) continue;
+                    }
+                    result[name] = new AppCommand(name, cmd.Trim(), commands.Where(c => c.Trim().Length > 0)
+                        .Select(c => c.Trim()).ToList(), dir);
                 }
             }
-            catch { }
+            catch { result.Clear(); }
             return result;
         }
 
@@ -630,13 +254,10 @@ namespace StreamTweak
             {
                 string? path = FindAppsJsonPath();
                 if (path == null || JsonNode.Parse(File.ReadAllText(path))?["apps"] is not JsonArray apps) return null;
-                foreach (var a in apps)
-                {
-                    string name = Text(a?["name"]);
-                    if (name.Trim().Length == 0 || !isIt(name)) continue;
-                    string? appId = SteamAppIdOf(a!);
-                    return new GameLibraryEntry { Name = name, Store = appId != null ? "Steam" : "", SteamAppId = appId };
-                }
+                var matches = apps.OfType<JsonObject>().Where(a => TextOf(a["name"]) is { Length: > 0 } name && isIt(name)).Take(2).ToList();
+                if (matches.Count != 1) return null;
+                string? appId = SteamAppIdOf(matches[0]);
+                return new GameLibraryEntry { Name = Text(matches[0]["name"]), Store = appId != null ? "Steam" : "", SteamAppId = appId };
             }
             catch (Exception ex) { DebugLogger.Log($"SunshineSync: apps.json not read for a game's pictures — {ex.Message}"); }
             return null;
@@ -736,103 +357,6 @@ namespace StreamTweak
         {
             BuildLaunchCommand(game, out string cmd, out string detached, out _);
             return cmd.Length > 0 ? cmd : detached;
-        }
-
-        /// <summary>
-        /// 10.4.0: rewrites how one StreamTweak entry of apps.json starts — its cmd, detached and
-        /// working-dir, nothing else — after the Library's menu changed it. Found by name. Returns
-        /// null, or why it failed; null too when the game is not in apps.json (the next sync writes it).
-        /// </summary>
-        public static string? UpdateLaunch(string appsJsonPath, DiscoveredGame game)
-        {
-            if (!File.Exists(appsJsonPath)) return null;
-            JsonObject doc;
-            try { doc = JsonNode.Parse(File.ReadAllText(appsJsonPath)) as JsonObject ?? new JsonObject(); }
-            catch (Exception ex) { return ex.Message; }
-            if (doc["apps"] is not JsonArray apps) return null;
-
-            JsonNode? target = null;
-            foreach (var entry in apps)
-            {
-                if (entry == null) continue;
-                bool isManaged = entry[MANAGED_FIELD]?.GetValue<bool>() == true
-                              || entry["output"]?.GetValue<string>() == "streamtweak-managed";
-                if (isManaged && string.Equals(entry["name"]?.GetValue<string>(), game.Name, StringComparison.OrdinalIgnoreCase))
-                { target = entry; break; }
-            }
-            if (target == null) return null;
-
-            BuildLaunchCommand(game, out string cmd, out string detached, out string workingDir);
-            target["cmd"]         = cmd;
-            target["working-dir"] = workingDir;
-            target["detached"]    = string.IsNullOrEmpty(detached) ? new JsonArray() : new JsonArray(JsonValue.Create(detached));
-
-            string newJson = doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-            if (!SpeedChanger.WriteAppsJson(appsJsonPath, newJson))
-            {
-                try { File.WriteAllText(appsJsonPath, newJson, System.Text.Encoding.UTF8); }
-                catch (Exception ex) { return ex.Message; }
-            }
-            return null;
-        }
-
-        /// <summary>
-        /// 10.4.2: true when apps.json has an entry with this name — StreamTweak's or the server's
-        /// own — other than <paramref name="except"/>. A rename must not make two games one.
-        /// </summary>
-        public static bool NameTaken(string appsJsonPath, string name, string? except)
-        {
-            try
-            {
-                if (!File.Exists(appsJsonPath)) return false;
-                if ((JsonNode.Parse(File.ReadAllText(appsJsonPath)) as JsonObject)?["apps"] is not JsonArray apps) return false;
-                foreach (var entry in apps)
-                {
-                    string? n = entry?["name"]?.GetValue<string>();
-                    if (n == null) continue;
-                    if (except != null && string.Equals(n, except, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) return true;
-                }
-            }
-            catch { }
-            return false;
-        }
-
-        /// <summary>
-        /// 10.4.2: a game added by hand renamed, or given its own picture — the one StreamTweak entry
-        /// of apps.json with <paramref name="currentName"/> gets <paramref name="newName"/> and/or
-        /// <paramref name="imagePath"/>, nothing else. Null when done, or why not; null too when the
-        /// game is not in apps.json (the next sync writes it). The server shows it after a restart.
-        /// </summary>
-        public static string? UpdateAppLook(string appsJsonPath, string currentName, string? newName, string? imagePath)
-        {
-            if (!File.Exists(appsJsonPath)) return null;
-            JsonObject doc;
-            try { doc = JsonNode.Parse(File.ReadAllText(appsJsonPath)) as JsonObject ?? new JsonObject(); }
-            catch (Exception ex) { return ex.Message; }
-            if (doc["apps"] is not JsonArray apps) return null;
-
-            JsonNode? target = null;
-            foreach (var entry in apps)
-            {
-                if (entry == null) continue;
-                bool isManaged = entry[MANAGED_FIELD]?.GetValue<bool>() == true
-                              || entry["output"]?.GetValue<string>() == "streamtweak-managed";
-                if (isManaged && string.Equals(entry["name"]?.GetValue<string>(), currentName, StringComparison.OrdinalIgnoreCase))
-                { target = entry; break; }
-            }
-            if (target == null) return null;
-
-            if (!string.IsNullOrEmpty(newName))   target["name"]       = newName;
-            if (!string.IsNullOrEmpty(imagePath)) target["image-path"] = imagePath;
-
-            string newJson = doc.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-            if (!SpeedChanger.WriteAppsJson(appsJsonPath, newJson))
-            {
-                try { File.WriteAllText(appsJsonPath, newJson, System.Text.Encoding.UTF8); }
-                catch (Exception ex) { return ex.Message; }
-            }
-            return null;
         }
 
         /// <summary>The store's own way to start a game: its protocol, or the program the scanner found.</summary>

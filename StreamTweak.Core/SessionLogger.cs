@@ -181,8 +181,7 @@ namespace StreamTweak
                 if (GamesDetected == null || GamesDetected.Count == 0)
                     return Array.Empty<GameCoverItem>();
 
-                var gameMap = GameLibraryState.Current.Games
-                    .ToDictionary(g => g.Name, g => g, StringComparer.OrdinalIgnoreCase);
+                var gameMap = GameLibraryState.Current.UniqueNames();
 
                 return GamesDetected.Select(name =>
                 {
@@ -637,8 +636,7 @@ namespace StreamTweak
                         // Snapshot cover paths from the current library state.
                         // Files are never deleted from the covers cache, so paths
                         // resolved now are still valid even after a game is removed.
-                        var gameMap = GameLibraryState.Current.Games
-                            .ToDictionary(g => g.Name, g => g, StringComparer.OrdinalIgnoreCase);
+                        var gameMap = GameLibraryState.Current.UniqueNames();
                         var coverPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                         foreach (var name in games)
                         {
@@ -839,8 +837,7 @@ namespace StreamTweak
                             // a game is later uninstalled or removed from the library.
                             if (gamesDetected.Count > 0)
                             {
-                                var gameMap = GameLibraryState.Current.Games
-                                    .ToDictionary(g => g.Name, g => g, StringComparer.OrdinalIgnoreCase);
+                                var gameMap = GameLibraryState.Current.UniqueNames();
                                 var coverPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
                                 foreach (var name in gamesDetected)
                                 {

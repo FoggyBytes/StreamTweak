@@ -116,8 +116,7 @@ namespace StreamTweak
             try
             {
                 await Task.Delay(TimeSpan.FromSeconds(30), token);
-                var live = GameLibraryState.Current.Games
-                    .ToDictionary(g => g.Name, g => g, StringComparer.OrdinalIgnoreCase);
+                var live = GameLibraryState.Current.UniqueNames();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var missing = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
                 foreach (var s in SessionLogger.Load().OrderByDescending(s => s.StartTime))

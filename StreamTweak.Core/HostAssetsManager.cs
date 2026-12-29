@@ -48,8 +48,7 @@ namespace StreamTweak
 
         // ── Dev-mode fallback (no service installed) ──────────────────────────
         // Will succeed only if the current user can write to the assets folder
-        // (Program Files normally requires admin). The same fallback pattern is
-        // used by SunshineSync.WriteAppsJson.
+        // (Program Files normally requires admin). This applies to tiles only.
 
         private static bool SwapDirect(string assetsDir, string desktopSource, string steamSource)
         {

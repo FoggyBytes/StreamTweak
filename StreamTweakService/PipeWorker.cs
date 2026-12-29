@@ -4,6 +4,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text.Json;
 using Microsoft.Management.Infrastructure;
+using StreamTweak;
 
 namespace StreamTweakService;
 
@@ -86,24 +87,31 @@ public class PipeWorker : BackgroundService
         {
             using (server)
             {
-                using var reader = new StreamReader(server, leaveOpen: true);
                 using var writer = new StreamWriter(server, leaveOpen: true) { AutoFlush = true };
 
                 // Security gate: only StreamTweakUI.exe installed alongside this service
                 // (i.e. in an admin-only directory) may issue commands. This blocks any
-                // other local user's process from abusing the LocalSystem pipe — e.g. the
-                // WriteFile command, which could otherwise plant a malicious apps.json.
+                // other local user's process from issuing privileged commands.
                 if (!IsAuthorizedClient(server))
                 {
                     _logger.LogWarning("Rejected pipe client: caller is not the trusted StreamTweak UI.");
-                    await writer.WriteLineAsync("ERROR:unauthorized");
+                    await writer.WriteLineAsync(AppsJsonPipe.Unauthorized);
                     return;
                 }
 
-                string? line = await reader.ReadLineAsync(ct);
+                // With a limit (10.7.0): StreamReader.ReadLineAsync has none, and takes in whatever it
+                // is sent before anything can be checked. From the pipe itself: see ReadLineAsync there.
+                var request = await AppsJsonPipe.ReadLineAsync(server, AppsJsonPipe.MaxRequestChars, ct);
+                if (request.End == PipeLineEnd.TooLong)
+                {
+                    _logger.LogWarning("Rejected pipe request: too long.");
+                    await writer.WriteLineAsync(AppsJsonPipe.TooLarge);
+                    return;
+                }
+                string line = request.Text;
                 if (string.IsNullOrWhiteSpace(line))
                 {
-                    await writer.WriteLineAsync("ERROR:empty command");
+                    await writer.WriteLineAsync(AppsJsonPipe.EmptyCommand);
                     return;
                 }
 
@@ -114,13 +122,13 @@ public class PipeWorker : BackgroundService
                 }
                 catch
                 {
-                    await writer.WriteLineAsync("ERROR:invalid json");
+                    await writer.WriteLineAsync(AppsJsonPipe.InvalidJson);
                     return;
                 }
 
                 if (cmd == null)
                 {
-                    await writer.WriteLineAsync("ERROR:missing fields");
+                    await writer.WriteLineAsync(AppsJsonPipe.MissingFields);
                     return;
                 }
 
@@ -150,30 +158,24 @@ public class PipeWorker : BackgroundService
                         await writer.WriteLineAsync(speedOk ? "OK" : "ERROR:apply failed");
                         break;
 
-                    case "WRITEFILE":
-                        if (string.IsNullOrWhiteSpace(cmd.Path) || cmd.Content == null)
-                        {
-                            await writer.WriteLineAsync("ERROR:missing fields");
-                            return;
-                        }
-                        if (!IsAllowedAppsJsonPath(cmd.Path))
-                        {
-                            await writer.WriteLineAsync("ERROR:path not allowed");
-                            return;
-                        }
-                        try
-                        {
-                            Directory.CreateDirectory(Path.GetDirectoryName(cmd.Path)!);
-                            File.WriteAllText(cmd.Path, cmd.Content, System.Text.Encoding.UTF8);
-                            _logger.LogInformation("WriteFile OK: {Path}", cmd.Path);
-                            await writer.WriteLineAsync("OK");
-                        }
+                    case AppsJsonPipe.Command:
+                    {
+                        // Without its line break it was never finished, so it is no request.
+                        if (request.End != PipeLineEnd.Complete) return;
+
+                        // On another thread: it may wait for the file, and must not keep the next client
+                        // waiting too. ⚠️ Awaited to its end, with no time limit of its own: to the client,
+                        // this connection closed means that nothing more can happen to the file.
+                        string answer = await Task.Run(() => AppsJsonPipe.Answer(cmd.Path, cmd.Content, cmd.ExpectedHash,
+                            cmd.Deadline, () => AppsJsonPipe.ClientIsThere(server), ServiceLog.Write), ct);
+                        try { await writer.WriteLineAsync(answer); }
                         catch (Exception ex)
                         {
-                            _logger.LogError(ex, "WriteFile failed: {Path}", cmd.Path);
-                            await writer.WriteLineAsync($"ERROR:{ex.Message}");
+                            // What was done stays done; the client looks at the file.
+                            ServiceLog.Write($"[apps.json] answer not delivered: {ex.Message}");
                         }
                         break;
+                    }
 
                     case "SWAPASSETS":
                         if (string.IsNullOrWhiteSpace(cmd.AssetsDir) ||
@@ -296,7 +298,7 @@ public class PipeWorker : BackgroundService
                         break;
 
                     default:
-                        await writer.WriteLineAsync("ERROR:unknown command");
+                        await writer.WriteLineAsync(AppsJsonPipe.UnknownCommand);
                         break;
                 }
             }
@@ -308,16 +310,7 @@ public class PipeWorker : BackgroundService
     }
 
     /// <summary>
-    /// Security check: only allow writing to apps.json files inside known streaming server directories.
-    ///
-    /// Only the machine-wide bases are listed. The per-user AppData folders are intentionally
-    /// NOT here: this service runs as LocalSystem, so SpecialFolder.ApplicationData /
-    /// LocalApplicationData resolve to the SYSTEM profile (…\config\systemprofile\AppData\…),
-    /// never to the logged-in user's profile — so they could only ever match a SYSTEM-profile
-    /// path, not the real user apps.json. Servers that keep apps.json under the user's AppData
-    /// (e.g. Apollo / Vibeshine) are handled entirely in the UI process, which writes there
-    /// directly (it owns that folder) when the service declines the path — see
-    /// SunshineSync.Sync's WriteAppsJson → direct File.WriteAllText fallback.
+    /// Machine-wide locations for the host assets operations. AppsJsonFile checks the library separately.
     /// </summary>
     private static readonly string[] _allowedBasePaths =
     {
@@ -325,20 +318,6 @@ public class PipeWorker : BackgroundService
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
     };
-
-    private static bool IsAllowedAppsJsonPath(string path)
-    {
-        if (!path.EndsWith("apps.json", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        string normalized = Path.GetFullPath(path);
-
-        bool hasAppName = _allowedAppNames.Any(app =>
-            normalized.Contains(Path.DirectorySeparatorChar + app + Path.DirectorySeparatorChar,
-                StringComparison.OrdinalIgnoreCase));
-
-        return hasAppName && IsUnderAllowedBase(normalized);
-    }
 
     /// <summary>
     /// True when <paramref name="normalized"/> sits under one of the allowed base
@@ -638,7 +617,8 @@ public class PipeWorker : BackgroundService
     /// <summary>
     /// Unified pipe command.
     /// Omit Command (or set to "SetSpeed") for NIC speed changes.
-    /// Set Command = "WriteFile" to write a file as LocalSystem.
+    /// Set Command = "ReplaceAppsJson" to replace an apps.json (10.7.0): Path, Content in base64,
+    /// ExpectedHash and Deadline — see AppsJsonPipe, which both sides share.
     /// Set Command = "SwapAssets" / "RestoreAssets" for host-tile swap/restore.
     /// Set Command = "GpuPowerState" for the GPU's power readings.
     /// Set Command = "XboxState" / "XboxSet" (Scope shutdown|sleep, Content 1|0) / "XboxOffNow"
@@ -653,6 +633,8 @@ public class PipeWorker : BackgroundService
         string?  AssetsDir,
         string?  DesktopSource,
         string?  SteamSource,
-        string?  Scope
+        string?  Scope,
+        string?  ExpectedHash,
+        long?    Deadline
     );
 }

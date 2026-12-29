@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.ServiceProcess;
-using Microsoft.Management.Infrastructure;
 using StreamTweak;
 
 namespace StreamTweakService;
@@ -19,10 +18,6 @@ namespace StreamTweakService;
 /// </summary>
 public static class StreamingServerRestart
 {
-    // Sunshine and Vibeshine install as SunshineService, Apollo and Vibepollo as ApolloService:
-    // the name does not tell the fork, which is why the binary is checked (plan 8.0 / 10.0).
-    private static readonly string[] AllowedServices = { "SunshineService", "ApolloService" };
-
     // sunshinesvc waits up to 20 s for the server to close before forcing it.
     private static readonly TimeSpan StopWait  = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan StartWait = TimeSpan.FromSeconds(30);
@@ -30,7 +25,7 @@ public static class StreamingServerRestart
     /// <summary>"OK", or "ERROR:&lt;reason&gt;" — the reason is a word the tray app maps to a message.</summary>
     public static string Restart(string? serviceName, Action<string> log)
     {
-        string? name = AllowedServices.FirstOrDefault(s => string.Equals(s, serviceName, StringComparison.OrdinalIgnoreCase));
+        string? name = ServerInstall.Services.FirstOrDefault(s => string.Equals(s, serviceName, StringComparison.OrdinalIgnoreCase));
         if (name == null) return "ERROR:not allowed";
 
         string? installDir = CheckedInstallDir(name, log);
@@ -77,84 +72,15 @@ public static class StreamingServerRestart
     }
 
     /// <summary>
-    /// The server folder behind the service, when every check passes; null otherwise (logged).
+    /// The server folder behind the service, when every check passes; null otherwise (logged). The checks
+    /// are in ServerInstall since 10.7.0: writing an apps.json in ProgramData asks the same question. Not
+    /// installed and not to be found out are told apart there; here both mean no.
     /// </summary>
     private static string? CheckedInstallDir(string name, Action<string> log)
     {
-        string? pathName = null, startName = null;
-        try
-        {
-            using var session = CimSession.Create(null);
-            var svc = session.QueryInstances(@"root\cimv2", "WQL",
-                $"SELECT PathName, StartName FROM Win32_Service WHERE Name = '{name}'").FirstOrDefault();
-            pathName  = svc?.CimInstanceProperties["PathName"]?.Value as string;
-            startName = svc?.CimInstanceProperties["StartName"]?.Value as string;
-        }
-        catch (Exception ex)
-        {
-            log($"RestartServer: {name} could not be read — {ex.Message}");
-            return null;
-        }
-        if (string.IsNullOrWhiteSpace(pathName)) { log($"RestartServer: {name} is not installed"); return null; }
-
-        if (!string.Equals(startName, "LocalSystem", StringComparison.OrdinalIgnoreCase))
-        {
-            log($"RestartServer: {name} does not run as LocalSystem ({startName})");
-            return null;
-        }
-
-        string? exe = BinaryOf(pathName);
-        string? installDir = null;
-        try
-        {
-            if (exe != null)
-            {
-                exe = Path.GetFullPath(exe);
-                string? tools = Path.GetDirectoryName(exe);
-                if (string.Equals(Path.GetFileName(exe), "sunshinesvc.exe", StringComparison.OrdinalIgnoreCase)
-                    && tools != null && string.Equals(Path.GetFileName(tools), "tools", StringComparison.OrdinalIgnoreCase))
-                    installDir = Path.GetDirectoryName(tools);
-            }
-        }
-        catch { installDir = null; }
-
-        if (installDir == null || !IsUnderTrustedRoot(installDir)
-            || !File.Exists(Path.Combine(installDir, "sunshine.exe"))
-            || !File.Exists(Path.Combine(installDir, "config", "apps.json")))
-        {
-            log($"RestartServer: {name} is not a streaming server this service may restart ({pathName})");
-            return null;
-        }
-        return installDir;
-    }
-
-    // The service's command line: a quoted path, or a bare one up to ".exe".
-    private static string? BinaryOf(string pathName)
-    {
-        string p = pathName.Trim();
-        if (p.StartsWith('"'))
-        {
-            int end = p.IndexOf('"', 1);
-            return end > 1 ? p.Substring(1, end - 1) : null;
-        }
-        int exe = p.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
-        return exe > 0 ? p.Substring(0, exe + 4) : null;
-    }
-
-    // Program Files (both) and ProgramData, where the servers install. Not a trust boundary by
-    // itself — ordinary users may create folders in ProgramData — but the service's binary path
-    // comes from its configuration, which only an administrator can change.
-    private static bool IsUnderTrustedRoot(string dir)
-    {
-        string full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar);
-        foreach (var root in new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86,
-                                     Environment.SpecialFolder.CommonApplicationData })
-        {
-            string r = Environment.GetFolderPath(root).TrimEnd(Path.DirectorySeparatorChar);
-            if (r.Length > 0 && full.StartsWith(r + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-                return true;
-        }
-        return false;
+        var found = ServerInstall.Check(name);
+        if (found.Folder == null) log($"RestartServer: {name} {found.Why}");
+        return found.Folder;
     }
 
     // The server holds UDP sockets only while a client streams (§65): the same probe the tray app

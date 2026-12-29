@@ -140,9 +140,8 @@ namespace StreamTweak.ViewModels
             set
             {
                 if (!SetProperty(ref _syncEnabled, value)) return;
-                var state = GameLibraryState.Current;
-                state.SyncEnabled = value;
-                state.Save();
+                if (!GameLibraryService.SaveChoice(state => state.SyncEnabled = value, pending: false))
+                    ShowStatus("Could not save automatic sync preferences.", isError: true);
             }
         }
 
@@ -247,12 +246,21 @@ namespace StreamTweak.ViewModels
         }
 
         /// <summary>The list again: after a sync this page did not start, or a change made here.</summary>
+        private string _shownNotice = "";
+
         public void Reload()
         {
+            Pending = GameLibraryService.Pending;
+            string notice = GameLibraryService.LastNotice;
+            if (notice.Length > 0 && notice != _shownNotice) ShowStatus(notice, isError: true);
+            else if (notice.Length == 0 && StatusText == _shownNotice) HasStatus = false;
+            _shownNotice = notice;
             string? appsJson = SunshineSync.FindAppsJsonPath();
-            _commands = appsJson != null ? SunshineSync.ReadCommands(appsJson) : new(StringComparer.OrdinalIgnoreCase);
+            _commands = appsJson != null ? SunshineSync.ReadCommands(appsJson, GameLibraryState.Current) : new(StringComparer.OrdinalIgnoreCase);
 
             var state = GameLibraryState.Current;
+            var unambiguous = state.UniqueNames();
+            foreach (string key in _commands.Keys.Where(k => !unambiguous.ContainsKey(k)).ToArray()) _commands.Remove(key);
             if (state.LastSyncUtc is DateTime t)
             {
                 var local = DateTime.SpecifyKind(t, DateTimeKind.Utc).ToLocalTime();
@@ -342,15 +350,14 @@ namespace StreamTweak.ViewModels
             if (row.Entry.IsManual && row.Entry.Enabled)
             {
                 _busy = true; OnPropertyChanged(nameof(CanChange));
-                try { ShowStatus(await GameLibraryService.RemoveGameAsync(row.Entry), isError: false); }
+                try { ShowOutcome(await GameLibraryService.RemoveGameAsync(row.Entry)); }
                 finally { _busy = false; OnPropertyChanged(nameof(CanChange)); }
             }
             else
             {
-                row.Entry.Enabled = !row.Entry.Enabled;
-                state.Save();
+                if (!GameLibraryService.SaveChoice(_ => row.Entry.Enabled = !row.Entry.Enabled, pending: true))
+                    ShowStatus("Could not save your selection.", isError: true);
             }
-            Pending = true;
             Reload();
         }
 
@@ -407,9 +414,7 @@ namespace StreamTweak.ViewModels
             _busy = true; OnPropertyChanged(nameof(CanChange));
             try
             {
-                string? error = await GameLibraryService.SetLaunchChoiceAsync(row.Entry, choice, customCommand, customWorkingDir);
-                if (error != null) ShowStatus($"Could not change how \"{row.Name}\" starts: {error}", isError: true);
-                else Pending = true;
+                ShowOutcome(await GameLibraryService.SetLaunchChoiceAsync(row.Entry, choice, customCommand, customWorkingDir));
             }
             finally { _busy = false; OnPropertyChanged(nameof(CanChange)); }
             Reload();
@@ -422,7 +427,14 @@ namespace StreamTweak.ViewModels
         /// </summary>
         public void Play(LibraryRow row)
         {
-            if (!_commands.TryGetValue(row.Name, out var c)) return;
+            string? path = SunshineSync.FindAppsJsonPath();
+            var state = GameLibraryState.Current;
+            if (path == null || !state.Games.Contains(row.Entry) ||
+                !SunshineSync.ReadCommands(path, state).TryGetValue(row.Name, out var c))
+            {
+                ShowStatus("The server command is missing or ambiguous. Refresh the Library.", isError: true);
+                return;
+            }
             try
             {
                 foreach (var d in c.Detached) Run(d, c.WorkingDir);
@@ -482,9 +494,7 @@ namespace StreamTweak.ViewModels
             _busy = true; OnPropertyChanged(nameof(CanChange));
             try
             {
-                string? error = await GameLibraryService.SetCustomCoverAsync(row.Entry, file.Path);
-                if (error != null) ShowStatus($"Could not use this picture for \"{row.Name}\": {error}", isError: true);
-                else Pending = true;
+                ShowOutcome(await GameLibraryService.SetCustomCoverAsync(row.Entry, file.Path));
             }
             finally { _busy = false; OnPropertyChanged(nameof(CanChange)); }
             Reload();
@@ -498,15 +508,19 @@ namespace StreamTweak.ViewModels
             string? error;
             try
             {
-                error = await GameLibraryService.RenameManualGameAsync(row.Entry, newName);
-                if (error == null) Pending = true;
+                var result = await GameLibraryService.RenameManualGameAsync(row.Entry, newName);
+                error = result.Success || result.Pending ? null : result.Summary;
+                ShowOutcome(result);
             }
             finally { _busy = false; OnPropertyChanged(nameof(CanChange)); }
             Reload();
             return error;
         }
 
-        public async Task AddGameAsync()
+        private void ShowOutcome(LibraryResult result) =>
+            ShowStatus(result.Summary, isError: !result.Success || result.Warning.Length > 0);
+
+        public async Task AddGameAsync(Func<string, Task<string?>> chooseName)
         {
             var picker = new FileOpenPicker();
             if (App.MainWindow is { } win)
@@ -520,8 +534,14 @@ namespace StreamTweak.ViewModels
             _busy = true; OnPropertyChanged(nameof(CanChange));
             try
             {
-                ShowStatus(await GameLibraryService.AddManualGameAsync(file.Path), isError: false);
-                Pending = true;
+                var result = await GameLibraryService.AddManualGameAsync(file.Path);
+                while (result.NeedsName)
+                {
+                    var name = await chooseName(result.Message);
+                    if (name == null) return;
+                    result = await GameLibraryService.AddManualGameAsync(file.Path, name);
+                }
+                ShowOutcome(result);
                 Reload();
             }
             catch (Exception ex) { ShowStatus($"Could not add the game: {ex.Message}", isError: true); }
@@ -532,9 +552,8 @@ namespace StreamTweak.ViewModels
         public void ClearLegacyExclusions()
         {
             var state = GameLibraryState.Current;
-            state.ExcludedGames.Clear();
-            state.Save();
-            Pending = true;
+            if (!GameLibraryService.SaveChoice(s => s.ExcludedGames = [], pending: true))
+                ShowStatus("Could not save the exclusion list.", isError: true);
             Reload();
         }
 
@@ -618,7 +637,7 @@ namespace StreamTweak.ViewModels
                     };
                     JobText = $"Done in {s} s: {changes}. {server} is back.";
                     JobFailed = false;
-                    Pending = false;
+                    Pending = GameLibraryService.Pending;
                 }
                 else
                 {

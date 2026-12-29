@@ -33,9 +33,11 @@ namespace StreamTweak
         /// </summary>
         public bool IsManual { get; set; } = false;
 
+        /// <summary>Stable discriminator for pre-10.7 entries sharing a program but not a title.</summary>
+        public string? ManualVariant { get; set; }
+
         /// <summary>
-        /// Full path to the game executable. Only persisted for manual games;
-        /// auto-discovered games re-resolve their ExePath on each scan.
+        /// Last known program or installation path. Retained across incomplete scans.
         /// </summary>
         public string? ExePath { get; set; }
 
@@ -88,6 +90,22 @@ namespace StreamTweak
         /// </summary>
         public string? CustomCover { get; set; }
 
+        internal GameLibraryEntry Copy() => (GameLibraryEntry)MemberwiseClone();
+
+        internal void Refresh(DiscoveredGame game)
+        {
+            Store = game.Store;
+            SteamAppId = game.SteamAppId;
+            StoreId = game.StoreId;
+            ExePath = game.ExePath;
+            InstallDir = game.InstallDir;
+            LaunchId = game.LaunchId;
+            GameExePath = game.GameExePath;
+            GameWorkingDir = game.GameWorkingDir;
+            GameArguments = game.GameArguments;
+            if (!string.IsNullOrWhiteSpace(game.ProcessName)) ProcessName = game.ProcessName;
+        }
+
         public const string ChoiceStore  = "store";
         public const string ChoiceCustom = "custom";
 
@@ -97,7 +115,7 @@ namespace StreamTweak
             InstallDir: InstallDir, ProcessName: ProcessName, LaunchId: LaunchId,
             GameExePath: GameExePath, GameWorkingDir: GameWorkingDir, GameArguments: GameArguments,
             LaunchChoice: LaunchChoice, CustomCommand: CustomCommand, CustomWorkingDir: CustomWorkingDir,
-            CoverPath: CustomCoverPath);
+            CoverPath: CustomCoverPath, ManualVariant: ManualVariant);
 
         // ── UI helpers (not persisted) ────────────────────────────────────────
 
@@ -168,6 +186,11 @@ namespace StreamTweak
         public string? SunshinePath { get; set; }
         public DateTime? LastSyncUtc { get; set; }
         public List<GameLibraryEntry> Games { get; set; } = new();
+        // Only games with an unambiguous store ID and user choices to restore on reinstall.
+        public List<GameLibraryEntry> Retired { get; set; } = new();
+        [JsonIgnore] public bool LoadFailed { get; private set; }
+
+        internal static string KeyFor(DiscoveredGame game) => LibraryPlan.Id(game) ?? $"{game.Store}:{game.Name}";
 
         /// <summary>
         /// Stable keys of games the user has explicitly removed via the Remove button.
@@ -197,7 +220,7 @@ namespace StreamTweak
             {
                 lock (_currentLock)
                 {
-                    if (_current == null) _current = Load();
+                    if (_current == null || _current.LoadFailed) _current = Load();
                     return _current;
                 }
             }
@@ -215,36 +238,74 @@ namespace StreamTweak
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "StreamTweak", "gamelibrarystate.json");
 
-        public static GameLibraryState Load()
+        public static GameLibraryState Load() => Load(FilePath);
+
+        internal static GameLibraryState Load(string path)
         {
             try
             {
-                if (!File.Exists(FilePath)) return new GameLibraryState();
-                string json = File.ReadAllText(FilePath);
-                return JsonSerializer.Deserialize<GameLibraryState>(json) ?? new GameLibraryState();
+                var state = JsonSerializer.Deserialize<GameLibraryState>(File.ReadAllText(path));
+                if (state?.Games == null || state.ExcludedGames == null || state.Retired == null ||
+                    state.Games.Concat(state.Retired).Any(g => g == null || string.IsNullOrWhiteSpace(g.Name) || g.Store == null))
+                    return new() { LoadFailed = true };
+                return state;
             }
-            catch
+            catch (FileNotFoundException) { return new(); }
+            catch (DirectoryNotFoundException) { return new(); }
+            catch { return new() { LoadFailed = true }; }
+        }
+
+        // Only the explicit Clear Library action may replace unreadable local data. Require
+        // a separate intact copy first. A blocked source still prevents the operation.
+        internal bool BackUpUnreadable(string? path = null)
+        {
+            if (!LoadFailed) return false;
+            path ??= FilePath;
+            try
             {
-                return new GameLibraryState();
+                File.Copy(path, path + "." + Guid.NewGuid().ToString("N") + ".bak");
+                return true;
+            }
+            catch { return false; }
+        }
+
+        internal void AllowReset() => LoadFailed = false;
+
+        public bool Save()
+        {
+            lock (_currentLock)
+            {
+                if (!SaveTo(FilePath)) return false;
+                _current = this;
+                return true;
             }
         }
 
-        public void Save()
+        internal bool SaveTo(string path)
         {
-            string tmp = FilePath + ".tmp";
+            if (LoadFailed) return false;
+            string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-                File.WriteAllText(tmp, JsonSerializer.Serialize(this,
-                    new JsonSerializerOptions { WriteIndented = true }));
-                File.Move(tmp, FilePath, overwrite: true);
-                lock (_currentLock) { _current = this; } // keep singleton in sync
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(tmp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+                File.Move(tmp, path, overwrite: true);
+                return true;
             }
             catch
             {
                 try { File.Delete(tmp); } catch { }
+                return false;
             }
         }
+
+        // A name in old session data or on the bridge cannot identify one of several games.
+        // Leave ambiguous keys out, so a missing picture never becomes another game's picture.
+        public Dictionary<string, GameLibraryEntry> UniqueNames(bool enabledOnly = false) =>
+            Games.Where(g => (!enabledOnly || g.Enabled) && !string.IsNullOrWhiteSpace(g.Name))
+                 .GroupBy(g => g.Name.Trim(), StringComparer.OrdinalIgnoreCase)
+                 .Where(group => group.Count() == 1)
+                 .ToDictionary(group => group.Key, group => group.Single(), StringComparer.OrdinalIgnoreCase);
 
         // ── APPSTORES payload ─────────────────────────────────────────────────
 
@@ -253,9 +314,7 @@ namespace StreamTweak
         /// </summary>
         public string ToAppStoresJson()
         {
-            var enabled = Games.Where(g => g.Enabled).ToList();
-            if (enabled.Count == 0) return "{}";
-            var dict = enabled.ToDictionary(g => g.Name, g => g.Store);
+            var dict = UniqueNames(enabledOnly: true).ToDictionary(pair => pair.Key, pair => pair.Value.Store);
             return JsonSerializer.Serialize(dict);
         }
     }

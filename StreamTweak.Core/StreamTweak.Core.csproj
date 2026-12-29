@@ -34,4 +34,9 @@
     <EmbeddedResource Include="Resources\Npi\LICENSE.NPI.txt" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The isolated tests (10.7.0): they redirect DebugLogger away from the real debug.log. -->
+    <InternalsVisibleTo Include="StreamTweak.Tests" />
+  </ItemGroup>
+
 </Project>

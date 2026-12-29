@@ -1,499 +1,279 @@
-using System;
-using System.IO;
-using System.Linq;
-using System.Threading.Tasks;
+namespace StreamTweak;
 
-namespace StreamTweak
+/// <summary>The document, local persistence and the need for a restart are separate outcomes.</summary>
+public sealed record LibraryResult(bool Success, string Message, bool Pending = false, string Warning = "",
+    AppsJsonEdit? Edit = null, bool NeedsName = false, long Revision = 0)
 {
-    /// <summary>
-    /// Orchestrates a full game library sync cycle:
-    ///   1. Auto-detect Sunshine apps.json path
-    ///   2. Scan installed games (Steam / Epic / GOG / Ubisoft / Xbox / EA)
-    ///   3. Enrich with Steam Store API (correct names, drop non-games)
-    ///   4. Download missing cover art (Steam CDN + native store CDNs)
-    ///   5. Write updated apps.json (enabled games only)
-    ///   6. Persist the merged game list to GameLibraryState
-    ///
-    /// Called both from the "Sync Now" button and automatically at app startup
-    /// when Game Library Sync is enabled.
-    /// </summary>
-    public static class GameLibraryService
+    public bool CanRestart => Success && Edit is { Confirmed: true, Error: null };
+    public string Summary => Warning.Length == 0 ? Message : Message + " " + Warning;
+}
+
+public static class GameLibraryService
+{
+    private static readonly string CoverDir = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StreamTweak", "covers");
+    private static readonly SemaphoreSlim SyncLock = new(1, 1);
+    public static event Action? LibraryChanged;
+    public static string LastNotice { get; private set; } = "";
+    private static long _revision, _restarted;
+    public static bool Pending => Interlocked.Read(ref _revision) != Interlocked.Read(ref _restarted);
+
+    public static void Restarted(long revision)
     {
-        private static readonly string CoverDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "StreamTweak", "covers");
+        Interlocked.Exchange(ref _restarted, revision);
+        Notify();
+    }
 
-        // Guards against concurrent sync runs (e.g. auto-sync at startup + user clicking "Sync Now").
-        private static readonly System.Threading.SemaphoreSlim _syncLock = new(1, 1);
+    private static void Notify()
+    {
+        try { LibraryChanged?.Invoke(); } catch { }
+    }
 
-        // Detected streaming server name (Sunshine / Apollo / Vibeshine / Vibepollo).
-        // Lazily resolved once and cached for the app lifetime.
-        private static string? _hostAppName;
-        private static string HostAppName =>
-            _hostAppName ??= LogParser.FindStreamingAppInfo()?.AppName ?? "Sunshine";
-
-        /// <summary>
-        /// Performs a full sync and returns a human-readable status string.
-        /// Pass isManual=true when triggered by the user's "Sync Now" button —
-        /// this clears the excluded-games blacklist so removed games reappear.
-        /// Never throws — errors are returned as a status message.
-        /// </summary>
-        /// <summary>
-        /// Raised after a sync has saved the library, whoever asked for it — the Library page,
-        /// the start-up sync, or StreamLight's Sync and restart (10.0.0). An open Library page
-        /// reloads on it. Raised on the sync's thread: subscribers marshal to the UI.
-        /// </summary>
-        public static event Action? LibraryChanged;
-
-        /// <summary>
-        /// The sync: scan the stores, keep the user's choices, write the enabled games to apps.json.
-        /// Excluded games (Enabled false) stay in the list and out of the server at every sync,
-        /// whoever starts it; since 10.0 there is no "manual" sync that brings them back.
-        /// </summary>
-        public static async Task<string> PerformSyncAsync()
+    public static bool SaveChoice(Action<GameLibraryState> change, bool pending)
+    {
+        var state = GameLibraryState.Current;
+        lock (state)
         {
-            if (!await _syncLock.WaitAsync(0))
-                return "Sync already in progress.";
-            try
-            {
-                // 1. Find Sunshine
-                string? appsJson = SunshineSync.FindAppsJsonPath();
-                if (appsJson == null)
-                    return $"{HostAppName} not found. Make sure Sunshine, Apollo, Vibeshine or Vibepollo is installed.";
-
-                var state = GameLibraryState.Current;
-
-                // 2. Scan game libraries
-                var games = await Task.Run(() => GameLibraryScanner.ScanAll());
-                if (games.Count == 0)
-                    return "No installed games found.";
-
-                // 3. Enrich with Steam metadata (correct names, type filter)
-                games = await SteamMetadataFetcher.EnrichAsync(games, state.Games);
-                if (games.Count == 0)
-                    return "No games found after filtering.";
-
-                // Deduplicate: scanner can return the same game from multiple library paths.
-                // Use SteamAppId, then StoreId (store-specific key), then Store:Name as fallback.
-                games = games
-                    .GroupBy(g => g.SteamAppId
-                                  ?? (g.StoreId != null ? $"{g.Store}:{g.StoreId}" : null)
-                                  ?? $"{g.Store}:{g.Name}",
-                             StringComparer.OrdinalIgnoreCase)
-                    .Select(g => g.First())
-                    .ToList();
-
-                // Games removed before 10.0 by a key without a name: kept out until the Library's
-                // "Let them back" clears the keys.
-                if (state.ExcludedGames.Count > 0)
-                {
-                    var excluded = new System.Collections.Generic.HashSet<string>(
-                        state.ExcludedGames, StringComparer.OrdinalIgnoreCase);
-                    games = games.Where(g => !excluded.Contains(GetExclusionKey(g))).ToList();
-                    if (games.Count == 0)
-                        return "No games found after filtering.";
-                }
-
-                // 4. Download missing cover art
-                // Step 4a: Steam games — Steam CDN (no API key required)
-                await CoverArtFetcher.FetchAllAsync(games, CoverDir);
-                // Step 4b: All other stores — RAWG.io (requires RawgApiKey in config.json)
-                await StoreCoverFetcher.FetchAllAsync(games, CoverDir);
-
-                // 5. Merge with persisted state so Enabled flags survive re-syncs.
-                //    Match by: SteamAppId (Steam) → StoreId (non-Steam) → Name (fallback)
-                var autoEntries = state.Games.Where(e => !e.IsManual).ToList();
-                var oldByAppId = autoEntries
-                    .Where(e => e.SteamAppId != null)
-                    .ToDictionary(e => e.SteamAppId!, StringComparer.OrdinalIgnoreCase);
-                var oldByStoreId = autoEntries
-                    .Where(e => e.SteamAppId == null && e.StoreId != null)
-                    .ToDictionary(e => $"{e.Store}:{e.StoreId}", StringComparer.OrdinalIgnoreCase);
-                var oldByName = autoEntries
-                    .Where(e => e.SteamAppId == null && e.StoreId == null)
-                    .ToDictionary(e => e.Name, StringComparer.OrdinalIgnoreCase);
-
-                var mergedGames = games.Select(g =>
-                {
-                    GameLibraryEntry? existing = null;
-                    if (g.SteamAppId != null)
-                        oldByAppId.TryGetValue(g.SteamAppId, out existing);
-                    if (existing == null && g.StoreId != null)
-                        oldByStoreId.TryGetValue($"{g.Store}:{g.StoreId}", out existing);
-                    if (existing == null)
-                        oldByName.TryGetValue(g.Name, out existing);
-
-                    if (existing != null)
-                    {
-                        // Update name only when API resolved a better one and user hasn't renamed
-                        if (!existing.UserRenamed && g.Name != existing.Name)
-                            existing.Name = g.Name;
-                        existing.Store      = g.Store;
-                        existing.SteamAppId = g.SteamAppId;
-                        existing.StoreId    = g.StoreId;
-                        existing.ExePath    = g.ExePath;      // refresh path from latest scan
-                        existing.InstallDir = g.InstallDir;   // refresh install dir (used by Strategy 2 process detection)
-                        existing.LaunchId   = g.LaunchId;     // refresh the store's own launch id (Epic)
-                        existing.GameExePath    = g.GameExePath;     // 10.4.0: the game behind a launcher (GOG)
-                        existing.GameWorkingDir = g.GameWorkingDir;
-                        existing.GameArguments  = g.GameArguments;
-                        // Refresh ProcessName from scanner when available (Xbox/UWP) — don't
-                        // clobber user-set values: only overwrite when the scanner provides one.
-                        if (!string.IsNullOrEmpty(g.ProcessName))
-                            existing.ProcessName = g.ProcessName;
-                        return existing;
-                    }
-
-                    return new GameLibraryEntry
-                    {
-                        Name        = g.Name,
-                        Store       = g.Store,
-                        SteamAppId  = g.SteamAppId,
-                        StoreId     = g.StoreId,
-                        ExePath     = g.ExePath,               // persist path from scanner
-                        InstallDir  = g.InstallDir,            // persist install dir (used by Strategy 2 process detection)
-                        LaunchId    = g.LaunchId,              // the store's own launch id, when its launcher must start the game
-                        ProcessName = g.ProcessName,           // persist runtime process name (Xbox/UWP)
-                        GameExePath    = g.GameExePath,        // 10.4.0: the game behind a launcher (GOG)
-                        GameWorkingDir = g.GameWorkingDir,
-                        GameArguments  = g.GameArguments,
-                        Enabled     = true,
-                    };
-                }).ToList();
-
-                // Each scanned game with its entry, by position, before the list is extended and
-                // sorted: the sync writes the scan's facts with the user's launch choice (10.4.0).
-                var scannedWithEntry = games.Zip(mergedGames).ToList();
-
-                // Preserve manually-added games across re-syncs
-                var manualGames = state.Games.Where(e => e.IsManual).ToList();
-                mergedGames.AddRange(manualGames);
-
-                // Sort alphabetically
-                mergedGames.Sort((a, b) =>
-                    string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
-
-                // 6. Sync only enabled games to Sunshine, each with its entry's launch choice (10.4.0).
-                // Paired by position instead of the old lookup by app id / store id / name, which
-                // found the same entry: the merge above builds one entry per scanned game.
-                var gamesToSync = scannedWithEntry
-                    .Where(p => p.Second.Enabled)
-                    .Select(p => p.First with
-                    {
-                        LaunchChoice     = p.Second.LaunchChoice,
-                        CustomCommand    = p.Second.CustomCommand,
-                        CustomWorkingDir = p.Second.CustomWorkingDir,
-                    })
-                    .ToList();
-
-                // Add enabled manual games to the sync list
-                foreach (var mg in manualGames.Where(m => m.Enabled && !string.IsNullOrEmpty(m.ExePath)))
-                    gamesToSync.Add(new DiscoveredGame(mg.Name, mg.Store, null, mg.ExePath!,
-                        LaunchChoice: mg.LaunchChoice, CustomCommand: mg.CustomCommand, CustomWorkingDir: mg.CustomWorkingDir,
-                        CoverPath: mg.CustomCoverPath));
-
-                var (added, removed, writeError) = await Task.Run(() =>
-                    SunshineSync.Sync(appsJson, gamesToSync, CoverDir));
-
-                if (writeError != null)
-                    return $"Sync failed — could not write apps.json: {writeError}\n" +
-                           "Make sure StreamTweakService is running and up to date.";
-
-                // 7. Persist merged state
-                state.Games       = mergedGames;
-                state.LastSyncUtc = DateTime.UtcNow;
-                state.Save();
-                try { LibraryChanged?.Invoke(); } catch { }
-
-                var local = state.LastSyncUtc.Value.ToLocalTime();
-                return $"Done — {mergedGames.Count} games ({added} added, {removed} removed).\n" +
-                       $"Last sync: {local:dd/MM/yyyy HH:mm}.";
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.Log($"GameLibraryService: sync error — {ex.Message}");
-                return $"Sync failed: {ex.Message}";
-            }
-            finally
-            {
-                _syncLock.Release();
-            }
+            if (state.LoadFailed) return false;
+            change(state);
+            if (pending) Interlocked.Increment(ref _revision);
+            if (state.Save()) return true;
+            LastNotice = "Could not save your Library preferences. Changes are in memory only.";
+            DebugLogger.Log("GameLibraryService: " + LastNotice);
+            return false;
         }
+    }
 
-        private static string GetExclusionKey(DiscoveredGame g) =>
-            g.SteamAppId != null ? $"steam:{g.SteamAppId}" :
-            g.StoreId    != null ? $"{g.Store}:{g.StoreId}" :
-                                   $"{g.Store}:{g.Name}";
-
-        /// <summary>
-        /// Adds a single manually-selected game to the library and syncs it to Sunshine.
-        /// </summary>
-        public static async Task<string> AddManualGameAsync(string exePath)
+    private static async Task<LibraryResult> Run(Func<GameLibraryState, string, Task<LibraryResult>> work,
+        string? expectedPath = null, bool sync = false, bool clear = false)
+    {
+        if (!await SyncLock.WaitAsync(sync ? TimeSpan.Zero : TimeSpan.FromSeconds(5)))
+            return Report(new(false, "A sync is running. Please try again."), sync);
+        try
         {
-            if (!await _syncLock.WaitAsync(TimeSpan.FromSeconds(5)))
-                return "Sync in progress — please try again.";
-            try
-            {
-                string? appsJson = SunshineSync.FindAppsJsonPath();
-                if (appsJson == null)
-                    return $"{HostAppName} not found.";
-
-                // Derive display name from the executable
-                string name;
-                try
-                {
-                    var vi = System.Diagnostics.FileVersionInfo.GetVersionInfo(exePath);
-                    name = !string.IsNullOrWhiteSpace(vi.ProductName)
-                        ? vi.ProductName : Path.GetFileNameWithoutExtension(exePath);
-                }
-                catch { name = Path.GetFileNameWithoutExtension(exePath); }
-
-                string? manualInstallDir = null;
-                try { manualInstallDir = Path.GetDirectoryName(exePath); }
-                catch { }
-
-                var entry = new GameLibraryEntry
-                {
-                    Name       = name,
-                    Store      = "Manual",
-                    ExePath    = exePath,
-                    InstallDir = manualInstallDir,   // enables Strategy 2 detection in SessionProcessMonitor
-                    IsManual   = true,
-                    Enabled    = true,
-                };
-
-                var state = GameLibraryState.Current;
-                state.Games.Add(entry);
-                state.Save();
-
-                // Add the single game to Sunshine without re-syncing everything
-                var singleGame = new DiscoveredGame(name, "Manual", null, exePath);
-                await Task.Run(() => SunshineSync.AddApp(appsJson, singleGame, CoverDir));
-
-                return $"Added \"{name}\" to library.";
-            }
-            catch (Exception ex)
-            {
-                return $"Failed to add game: {ex.Message}";
-            }
-            finally
-            {
-                _syncLock.Release();
-            }
+            var state = GameLibraryState.Current;
+            if (state.LoadFailed && !(clear && state.BackUpUnreadable())) return Report(new(false, "Cannot read the local Library. Check gamelibrarystate.json before syncing."), sync);
+            var (place, path, why) = SunshineSync.Locate();
+            if (place != AppsJsonPlace.Found || path == null)
+                return Report(new(false, place == AppsJsonPlace.None ? "Streaming server not found."
+                    : "Cannot locate the server's apps.json. " + why), sync);
+            if (expectedPath != null && !string.Equals(Path.GetFullPath(path), Path.GetFullPath(expectedPath), StringComparison.OrdinalIgnoreCase))
+                return Report(new(false, "The streaming server changed. Check its installation before syncing."), sync);
+            return Report(await work(state, path), sync);
         }
+        catch (Exception ex) { return Report(new(false, "Library operation failed. " + ex.Message), sync); }
+        finally { SyncLock.Release(); }
+    }
 
-        /// <summary>
-        /// 10.4.0, the Library's menu on the command: how this game starts — null (automatic),
-        /// <see cref="GameLibraryEntry.ChoiceStore"/> or <see cref="GameLibraryEntry.ChoiceCustom"/>
-        /// with its command and folder. Saved in the entry, so every later sync writes it, and
-        /// written into this game's apps.json entry now. Returns null, or why it failed. The server
-        /// reads apps.json when it starts: the change shows after Sync and restart.
-        /// </summary>
-        public static async Task<string?> SetLaunchChoiceAsync(GameLibraryEntry entry, string? choice,
-                                                              string? customCommand = null, string? customWorkingDir = null)
+    private static LibraryResult Report(LibraryResult result, bool sync)
+    {
+        DebugLogger.Log("GameLibraryService: " + result.Summary);
+        if (sync || result.Warning.Length > 0 || !result.Success)
+            LastNotice = result.Success ? result.Warning : result.Summary;
+        else LastNotice = "";
+        if (sync || result.Pending) Notify();
+        return result;
+    }
+
+    internal static string? ErrorOf(AppsJsonEdit edit, GameLibraryEntry entry) =>
+        edit.Intent == AppsJsonIntent.TargetAbsent && !entry.Enabled ? null : edit.Error;
+
+    private static LibraryResult FinishChoice(GameLibraryState state, GameLibraryEntry entry,
+        AppsJsonEdit edit, Action commit, string done)
+    {
+        if (edit.Intent != AppsJsonIntent.TargetAbsent || ErrorOf(edit, entry) != null)
+            return Finish(state, edit, commit, done);
+        // An excluded title has no server command. Store the preference for its return.
+        return SaveChoice(_ => commit(), pending: false)
+            ? new(true, "Saved locally for when you include this game.", Edit: edit)
+            : new(false, "Could not save your preference.", Edit: edit);
+    }
+
+    internal static LibraryResult Finish(GameLibraryState state, AppsJsonEdit edit, Action commit,
+        string done, string warning = "", Func<bool>? save = null, long? revision = null)
+    {
+        if (!edit.Confirmed || edit.Error != null)
+            return new(false, edit.Error ?? "The server did not confirm the change.", Edit: edit,
+                NeedsName: edit.Intent == AppsJsonIntent.Duplicate && edit.Detail.Contains("already lists \"", StringComparison.Ordinal));
+
+        lock (state)
         {
-            if (!await _syncLock.WaitAsync(TimeSpan.FromSeconds(5)))
-                return "a sync is running — try again in a moment";
-            try
-            {
-                var state = GameLibraryState.Current;
-                entry.LaunchChoice = choice;
-                if (choice == GameLibraryEntry.ChoiceCustom)
-                {
-                    entry.CustomCommand    = customCommand?.Trim();
-                    entry.CustomWorkingDir = string.IsNullOrWhiteSpace(customWorkingDir) ? null : customWorkingDir.Trim();
-                }
-                // Another choice keeps the custom command: picking it again brings it back.
-                state.Save();
-
-                string? appsJson = SunshineSync.FindAppsJsonPath();
-                if (appsJson == null) return $"{HostAppName} not found";
-                string? error = await Task.Run(() => SunshineSync.UpdateLaunch(appsJson, entry.ToLaunchGame()));
-                DebugLogger.Log($"GameLibraryService: launch of \"{entry.Name}\" set to {choice ?? "automatic"}" +
-                                (error != null ? $" — apps.json not written: {error}" : ""));
-                return error;
-            }
-            catch (Exception ex) { return ex.Message; }
-            finally { _syncLock.Release(); }
+            commit();
+            bool changed = edit.Intent == AppsJsonIntent.Applied;
+            long current = changed ? Interlocked.Increment(ref _revision) : Interlocked.Read(ref _revision);
+            // An Exclude made after planning was not in this document. Keep it pending.
+            long applied = revision.HasValue && current != revision.Value + (changed ? 1 : 0) ? revision.Value : current;
+            var warnings = new List<string>();
+            if (warning.Length > 0) warnings.Add(warning);
+            if (edit.Notes is { Count: > 0 }) warnings.Add($"Check the server list. {edit.Notes[0]}" +
+                (edit.Notes.Count == 1 ? "" : $" ({edit.Notes.Count} notices in the log.)"));
+            if (edit.Write?.BackupPending == true) warnings.Add("The server list is current, but its backup is pending.");
+            if (!(save ?? state.Save)())
+                return new(false, "The server list is current, but the local Library could not be saved. Retry before closing StreamTweak.",
+                    true, string.Join(" ", warnings), edit, Revision: applied);
+            return new(true, done, changed, string.Join(" ", warnings), edit, Revision: applied);
         }
+    }
 
-        /// <summary>
-        /// 10.4.2: a game added by hand renamed — in the list and in its apps.json entry. Refused when
-        /// the name is empty or another game, StreamTweak's or the server's own, already has it.
-        /// Returns null, or why not. The server shows it after Sync and restart.
-        /// </summary>
-        public static async Task<string?> RenameManualGameAsync(GameLibraryEntry entry, string newName)
+    public static Task<LibraryResult> PerformSyncAsync(string? expectedPath = null) => Run(async (state, path) =>
+    {
+        var scan = await Task.Run(GameLibraryScanner.Scan);
+        var games = await SteamMetadataFetcher.EnrichAsync(scan.Games, state.Games);
+        long revision = Interlocked.Read(ref _revision);
+        var plan = await Task.Run(() => LibraryPlan.Prepare(state, scan, games));
+        var activeKeys = plan.Rows.Where(r => !r.Retire && !r.Preserve && !r.Proposed.IsManual)
+            .Select(r => LibraryPlan.Key(r.Proposed.ToLaunchGame())).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var active = games.Where(g => activeKeys.Contains(LibraryPlan.Key(g)))
+            .GroupBy(LibraryPlan.Key, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+        if (active.Count > 0)
         {
-            newName = (newName ?? "").Trim();
-            if (newName.Length == 0) return "the name is empty";
-            if (!entry.IsManual) return "only games added by hand can be renamed here";
-            if (newName == entry.Name) return null;
-
-            if (!await _syncLock.WaitAsync(TimeSpan.FromSeconds(5)))
-                return "a sync is running — try again in a moment";
-            try
-            {
-                var state = GameLibraryState.Current;
-                if (state.Games.Any(g => !ReferenceEquals(g, entry)
-                                         && string.Equals(g.Name, newName, StringComparison.OrdinalIgnoreCase)))
-                    return $"another game is already called \"{newName}\"";
-
-                string? appsJson = SunshineSync.FindAppsJsonPath();
-                if (appsJson != null && SunshineSync.NameTaken(appsJson, newName, except: entry.Name))
-                    return $"{HostAppName} already has an entry called \"{newName}\"";
-
-                string oldName = entry.Name;
-                string? error = appsJson == null ? null
-                    : await Task.Run(() => SunshineSync.UpdateAppLook(appsJson, oldName, newName, null));
-                if (error != null) return $"could not write apps.json: {error}";
-
-                entry.Name        = newName;
-                entry.UserRenamed = true;
-                state.Save();
-                DebugLogger.Log($"GameLibraryService: \"{oldName}\" renamed \"{newName}\"");
-                return null;
-            }
-            catch (Exception ex) { return ex.Message; }
-            finally { _syncLock.Release(); }
+            await CoverArtFetcher.FetchAllAsync(active, CoverDir);
+            await StoreCoverFetcher.FetchAllAsync(active, CoverDir);
         }
+        var edit = await Task.Run(() => SunshineSync.Sync(path, plan.Items(), CoverDir));
+        string warning = plan.Incomplete.Count > 0
+            ? $"Check these sources or duplicate entries ({string.Join(", ", plan.Incomplete)}). Unverified games were skipped or kept." : "";
+        return Finish(state, edit, () => plan.Apply(state),
+            $"Library synced. {edit.Added} added, {edit.Removed} removed.", warning, revision: revision);
+    }, expectedPath, sync: true);
 
-        /// <summary>
-        /// 10.4.2: a picture for a game added by hand. Converted to PNG (the server takes nothing
-        /// else) into the covers folder under a name taken from its content, made the game's
-        /// image-path, and the picture it replaces deleted. Returns null, or why not. The server
-        /// shows it after Sync and restart, and StreamLight with it.
-        /// </summary>
-        public static async Task<string?> SetCustomCoverAsync(GameLibraryEntry entry, string sourcePath)
+    public static Task<LibraryResult> ClearAsync(string? expectedPath = null) => Run(async (state, path) =>
+    {
+        var edit = await Task.Run(() => SunshineSync.ClearAll(path));
+        return Finish(state, edit, () =>
         {
-            if (!entry.IsManual) return "only games added by hand take a picture here";
-            byte[] bytes;
-            try { bytes = await File.ReadAllBytesAsync(sourcePath); }
-            catch (Exception ex) { return ex.Message; }
+            state.AllowReset();
+            state.Games = [];
+            state.Retired = [];
+            state.ExcludedGames = [];
+            state.LastSyncUtc = null;
+        }, "Library cleared.");
+    }, expectedPath, sync: true, clear: true);
 
-            string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..16].ToLowerInvariant();
-            string fileName = $"custom_{hash}.png";
-            string path = Path.Combine(CoverDir, fileName);
+    internal static LibraryResult? Duplicate(GameLibraryState state, string exe, string name)
+    {
+        if (state.Games.Any(e => !string.IsNullOrWhiteSpace(e.ExePath)
+            && StringComparer.OrdinalIgnoreCase.Equals(Path.GetFullPath(e.ExePath), Path.GetFullPath(exe))))
+            return new(false, "This program is already in your Library.");
+        return state.Games.Any(e => StringComparer.OrdinalIgnoreCase.Equals(e.Name.Trim(), name))
+            ? new(false, "That name is taken. Choose a different name.", NeedsName: true) : null;
+    }
 
-            if (!await _syncLock.WaitAsync(TimeSpan.FromSeconds(5)))
-                return "a sync is running — try again in a moment";
-            try
-            {
-                Directory.CreateDirectory(CoverDir);
-                if (!File.Exists(path))
-                {
-                    try
-                    {
-                        if (await StoreCoverFetcher.SaveBytesAsPngAsync(bytes, path) == 0 && !File.Exists(path))
-                            return "the picture could not be read";
-                    }
-                    catch { return "this file is not a picture StreamTweak can read"; }
-                }
-
-                string? appsJson = SunshineSync.FindAppsJsonPath();
-                string? error = appsJson == null ? null
-                    : await Task.Run(() => SunshineSync.UpdateAppLook(appsJson, entry.Name, null, path));
-                if (error != null) return $"could not write apps.json: {error}";
-
-                var state = GameLibraryState.Current;
-                string? previous = entry.CustomCover;
-                entry.CustomCover = fileName;
-                state.Save();
-                if (!string.Equals(previous, fileName, StringComparison.OrdinalIgnoreCase))
-                    DeleteCustomCover(previous, state);
-                DebugLogger.Log($"GameLibraryService: picture of \"{entry.Name}\" set to {fileName}");
-                return null;
-            }
-            catch (Exception ex) { return ex.Message; }
-            finally { _syncLock.Release(); }
-        }
-
-        /// <summary>A custom picture no game uses any more, deleted. Only ever a custom_*.png.</summary>
-        private static void DeleteCustomCover(string? fileName, GameLibraryState state)
+    public static Task<LibraryResult> AddManualGameAsync(string exePath, string? requestedName = null) => Run(async (state, path) =>
+    {
+        string? name = requestedName?.Trim();
+        if (name == null)
         {
-            if (string.IsNullOrEmpty(fileName) || !fileName.StartsWith("custom_", StringComparison.OrdinalIgnoreCase)) return;
-            if (state.Games.Any(g => string.Equals(g.CustomCover, fileName, StringComparison.OrdinalIgnoreCase))) return;
-            try { File.Delete(Path.Combine(CoverDir, Path.GetFileName(fileName))); } catch { }
+            try { name = System.Diagnostics.FileVersionInfo.GetVersionInfo(exePath).ProductName?.Trim(); } catch { }
+            if (string.IsNullOrEmpty(name)) name = Path.GetFileNameWithoutExtension(exePath);
         }
-
-        /// <summary>
-        /// Removes a single game from the library and from Sunshine's apps.json.
-        /// </summary>
-        public static async Task<string> RemoveGameAsync(GameLibraryEntry entry)
+        if (string.IsNullOrWhiteSpace(name)) return new(false, "Choose a name.", NeedsName: true);
+        if (Duplicate(state, exePath, name) is { } refusal) return refusal;
+        var entry = new GameLibraryEntry
         {
-            if (!await _syncLock.WaitAsync(TimeSpan.FromSeconds(5)))
-                return "Sync in progress — please try again.";
-            try
-            {
-                var state = GameLibraryState.Current;
-                state.Games.Remove(entry);
+            Name = name, Store = "Manual", ExePath = exePath, InstallDir = Path.GetDirectoryName(exePath),
+            IsManual = true, UserRenamed = requestedName != null
+        };
+        var edit = await Task.Run(() => SunshineSync.AddApp(path, entry.ToLaunchGame(), CoverDir,
+            AppsJsonAccess.Default, recoverManual: true));
+        return Finish(state, edit, () => state.Games = [.. state.Games, entry], edit.Intent == AppsJsonIntent.AlreadyThere
+            ? "Already on the server. Restored the local entry." : $"Added \"{name}\" to the Library.");
+    });
 
-                // Blacklist non-manual games so auto-sync doesn't re-add them.
-                if (!entry.IsManual)
-                {
-                    string key = GameLibraryState.GetExclusionKey(entry);
-                    if (!state.ExcludedGames.Contains(key, StringComparer.OrdinalIgnoreCase))
-                        state.ExcludedGames.Add(key);
-                }
+    private static bool Current(GameLibraryState state, GameLibraryEntry entry) => state.Games.Contains(entry);
+    private static List<DiscoveredGame> NamesakesOf(GameLibraryState state, GameLibraryEntry entry) =>
+        state.Games.Where(e => e != entry && StringComparer.OrdinalIgnoreCase.Equals(e.Name.Trim(), entry.Name.Trim()))
+            .Select(e => e.ToLaunchGame()).ToList();
+    private static LibraryResult Stale => new(false, "This game is missing or ambiguous. Refresh the Library and check its name.");
 
-                state.Save();
-
-                string? appsJson = SunshineSync.FindAppsJsonPath();
-                if (appsJson != null)
-                {
-                    string? error = await Task.Run(() =>
-                        SunshineSync.RemoveApp(appsJson, entry.Name));
-                    if (error != null)
-                        return $"Removed from list, but could not update {HostAppName}: {error}";
-                }
-
-                DeleteCustomCover(entry.CustomCover, state);
-                return $"Removed \"{entry.Name}\".";
-            }
-            catch (Exception ex)
-            {
-                return $"Failed to remove game: {ex.Message}";
-            }
-            finally
-            {
-                _syncLock.Release();
-            }
-        }
-
-        /// <summary>
-        /// 10.0, Clear library: every entry StreamTweak wrote leaves apps.json and the list starts
-        /// empty — synced games, games added by hand, exclusions (in the list and the pre-10.0 keys),
-        /// the last sync's time. The server's own entries stay. Returns null, or why it failed. The
-        /// server shows it after a restart: App.Library runs this as the first step of its job.
-        /// </summary>
-        public static async Task<string?> ClearAsync()
+    internal static LibraryResult RemoveLocal(GameLibraryState state, GameLibraryEntry entry, string message, Func<bool>? save = null)
+    {
+        lock (state)
         {
-            if (!await _syncLock.WaitAsync(TimeSpan.FromSeconds(5)))
-                return "a sync is running";
-            try
-            {
-                string? appsJson = SunshineSync.FindAppsJsonPath();
-                if (appsJson == null) return $"{HostAppName} not found";
-
-                string? error = await Task.Run(() => SunshineSync.ClearAll(appsJson));
-                if (error != null) return $"could not write apps.json: {error}";
-
-                var state = GameLibraryState.Current;
-                state.Games.Clear();
-                state.ExcludedGames.Clear();
-                state.LastSyncUtc = null;
-                state.Save();
-                return null;
-            }
-            catch (Exception ex)
-            {
-                DebugLogger.Log($"GameLibraryService: clear error — {ex.Message}");
-                return ex.Message;
-            }
-            finally
-            {
-                _syncLock.Release();
-            }
+            var previous = state.Games;
+            state.Games = previous.Where(e => e != entry).ToList();
+            if ((save ?? state.Save)()) return new(true, message);
+            state.Games = previous;
+            return new(false, "Could not save the local Library.");
         }
+    }
 
+    internal static bool IsLocalDuplicate(GameLibraryState state, GameLibraryEntry entry) =>
+        entry.IsManual && state.Games.Any(e => e != entry && e.IsManual
+            && StringComparer.OrdinalIgnoreCase.Equals(e.Name.Trim(), entry.Name.Trim())
+            && StringComparer.OrdinalIgnoreCase.Equals(LibraryPlan.Key(e.ToLaunchGame()), LibraryPlan.Key(entry.ToLaunchGame())));
+
+    public static Task<LibraryResult> RemoveGameAsync(GameLibraryEntry entry) => Run(async (state, path) =>
+    {
+        if (!Current(state, entry)) return Stale;
+        bool duplicate = IsLocalDuplicate(state, entry);
+        if (duplicate) return RemoveLocal(state, entry, "Removed the local duplicate. The other entry is unchanged.");
+        var edit = await Task.Run(() => SunshineSync.RemoveApp(path, entry.ToLaunchGame(), NamesakesOf(state, entry)));
+        if (entry.IsManual && edit.Intent == AppsJsonIntent.TargetAbsent)
+            return RemoveLocal(state, entry, "Removed from the Library. Already absent from the server.");
+        var result = Finish(state, edit, () =>
+        {
+            state.Games = state.Games.Where(e => e != entry).ToList();
+            if (!entry.IsManual) state.ExcludedGames.Add(GameLibraryState.GetExclusionKey(entry));
+        }, $"Removed \"{entry.Name}\".");
+        if (result.Success) DeleteCustomCover(entry.CustomCover, state);
+        return result;
+    });
+
+    public static Task<LibraryResult> SetLaunchChoiceAsync(GameLibraryEntry entry, string? choice,
+        string? customCommand = null, string? customWorkingDir = null) => Run(async (state, path) =>
+    {
+        if (!Current(state, entry)) return Stale;
+        var next = entry.Copy();
+        next.LaunchChoice = choice;
+        if (choice == GameLibraryEntry.ChoiceCustom)
+        {
+            if (string.IsNullOrWhiteSpace(customCommand)) return new(false, "Enter a command.");
+            next.CustomCommand = customCommand.Trim();
+            next.CustomWorkingDir = string.IsNullOrWhiteSpace(customWorkingDir) ? null : customWorkingDir.Trim();
+        }
+        var edit = await Task.Run(() => SunshineSync.UpdateLaunch(path, next.ToLaunchGame(), NamesakesOf(state, entry),
+            AppsJsonAccess.Default, entry.ToLaunchGame()));
+        return FinishChoice(state, entry, edit, () =>
+        {
+            entry.LaunchChoice = choice;
+            entry.CustomCommand = next.CustomCommand;
+            entry.CustomWorkingDir = next.CustomWorkingDir;
+        }, "Launch command updated.");
+    });
+
+    public static Task<LibraryResult> RenameManualGameAsync(GameLibraryEntry entry, string newName) => Run(async (state, path) =>
+    {
+        if (!Current(state, entry) || !entry.IsManual) return Stale;
+        newName = newName.Trim();
+        if (newName.Length == 0) return new(false, "Enter a name.");
+        if (state.Games.Any(x => x != entry && StringComparer.OrdinalIgnoreCase.Equals(x.Name.Trim(), newName)))
+            return new(false, "Another game already has this name.");
+        var edit = await Task.Run(() => SunshineSync.UpdateAppLook(path, entry.ToLaunchGame(), newName, null, NamesakesOf(state, entry)));
+        return FinishChoice(state, entry, edit, () => { entry.Name = newName; entry.UserRenamed = true; }, "Name updated.");
+    });
+
+    public static Task<LibraryResult> SetCustomCoverAsync(GameLibraryEntry entry, string sourcePath) => Run(async (state, path) =>
+    {
+        if (!Current(state, entry) || !entry.IsManual) return Stale;
+        byte[] bytes = await File.ReadAllBytesAsync(sourcePath);
+        string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))[..16].ToLowerInvariant();
+        string file = $"custom_{hash}.png";
+        string image = Path.Combine(CoverDir, file);
+        Directory.CreateDirectory(CoverDir);
+        if (!File.Exists(image) && await StoreCoverFetcher.SaveBytesAsPngAsync(bytes, image) == 0 && !File.Exists(image))
+            return new(false, "This picture could not be read.");
+        var edit = await Task.Run(() => SunshineSync.UpdateAppLook(path, entry.ToLaunchGame(), null, image, NamesakesOf(state, entry)));
+        string? previous = entry.CustomCover;
+        var result = FinishChoice(state, entry, edit, () => entry.CustomCover = file, "Picture updated.");
+        if (result.Success) DeleteCustomCover(previous, state);
+        return result;
+    });
+
+    private static void DeleteCustomCover(string? fileName, GameLibraryState state)
+    {
+        if (string.IsNullOrEmpty(fileName) || !fileName.StartsWith("custom_", StringComparison.OrdinalIgnoreCase)) return;
+        if (state.Games.Concat(state.Retired).Any(g => string.Equals(g.CustomCover, fileName, StringComparison.OrdinalIgnoreCase))) return;
+        try { File.Delete(Path.Combine(CoverDir, Path.GetFileName(fileName))); } catch { }
     }
 }
