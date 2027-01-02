@@ -59,6 +59,13 @@ namespace StreamTweak
         // switch (Clients page) decides whether it answers.
         private readonly ClipboardShare _clipboardShare = new();
 
+        // The microphone shared by StreamLight (10.8.0). The default microphones it replaces are
+        // kept in config.json, so they come back even after a StreamTweak that was killed.
+        private readonly Mic.VirtualMicrophone _virtualMicrophone = new(
+            () => Services.ConfigService.Get("MicPreviousDefaults"),
+            noted => Services.ConfigService.Set("MicPreviousDefaults", noted));
+        private readonly Mic.MicShare _micShare;
+
         // Watches for the launched game's window so the client can hold its launch curtain up
         // until the game is on screen instead of dropping the user into a reconfiguring desktop.
         private readonly LaunchWatcher _launchWatcher = new();
@@ -93,6 +100,8 @@ namespace StreamTweak
             // "0xc000027b in Microsoft.UI.Xaml.dll" in the event log and nothing to go on.
             this.UnhandledException += (_, e) =>
                 DebugLogger.Log($"[Crash] unhandled UI exception: {e.Exception}");
+
+            _micShare = new Mic.MicShare(_virtualMicrophone);
         }
 
         protected override void OnLaunched(LaunchActivatedEventArgs args)
@@ -217,6 +226,26 @@ namespace StreamTweak
             _bridge.AuthService = bridgeAuth;
             _bridge.RequireAuth = true;
             _bridge.Clipboard   = _clipboardShare;
+            _bridge.Microphone  = _micShare;
+            AppStateService.Instance.MicShare          = _micShare;
+            AppStateService.Instance.VirtualMicrophone = _virtualMicrophone;
+            _micShare.Changed += () => _dispatcher.TryEnqueue(RefreshTrayTooltip);
+            // The log or the server's sockets: a client asks the moment it is connected, when the
+            // start line may not have been read yet. Never for the session behind a PIN unlock.
+            _micShare.StreamIsLive = () => !UnlockUnderWay()
+                && (_linkSpeed?.SessionActive == true || LogParser.HasActiveStreamSockets());
+            bridgeAuth.ClientsChanged += StopMicrophoneOfRevokedClient;
+            _ = Task.Run(async () =>
+            {
+                // After an abrupt end. For a minute: at sign-in Windows' audio, or a headset, may still be
+                // on its way. Never under a microphone in use, or opening: VirtualMicrophone sees to it.
+                for (int i = 0; i < 6; i++)
+                {
+                    _virtualMicrophone.RestoreLeftOverDefaults();
+                    if (Services.ConfigService.Get("MicPreviousDefaults").Length == 0) return;
+                    await Task.Delay(10_000);
+                }
+            });
             bridgeAuth.ApprovalRequested += client =>
                 _dispatcher.TryEnqueue(() => MainWindow?.ShowBridgeApproval(client));
 
@@ -234,6 +263,9 @@ namespace StreamTweak
                 // host never has to push. Absent when sharing is off.
                 if (ClipboardShare.Enabled)
                     json = json.TrimEnd('}') + $",\"clip\":{ClipboardShare.SequenceNumber}}}";
+                // Whose microphone is in use (10.8.0): a client that no longer reads its own session here
+                // stops sending and says so.
+                json = json.TrimEnd('}') + $",\"mic\":\"{_micShare.SessionId}\"}}";
                 // System RAM (10.0.0), for the Dashboard of StreamLight 8.0's host section. Read per
                 // request — one call — so it is current without anything sampling it in between.
                 var (ramUsed, ramTotal) = SystemMemory.Read();
@@ -516,6 +548,7 @@ namespace StreamTweak
                     // shell, so a toast would race it. DebugLogger is the trace.
                     DebugLogger.Log($"[Bridge] {(installUpdates ? "SHUTDOWN_UPDATE" : "SHUTDOWN")} requested by approved client — powering off host");
 
+                    _micShare.Stop("the host powers off");
                     EndSessionForPowerAction("Host Shutdown");
                     ShutdownHost(installUpdates);
                 }
@@ -542,6 +575,7 @@ namespace StreamTweak
                 try
                 {
                     DebugLogger.Log($"[Bridge] POWER {mode}{(installUpdates ? " + updates" : "")} requested by approved client");
+                    _micShare.Stop($"the host is asked to {mode}");
                     switch (mode)
                     {
                         case HostPowerCapabilities.Shutdown:
@@ -591,7 +625,7 @@ namespace StreamTweak
             DebugLogger.Log($"[Power] {what}: link switched {_linkSpeed?.IsSwitched}, "
                           + $"link state {_linkSpeed?.State}, {_linkSpeed?.CurrentMbps} Mbps, "
                           + $"session active {_isAutoSessionActive}");
-            if (what == "Suspend") return;
+            if (what == "Suspend") { _micShare.Stop("the host sleeps"); return; }
             // The adapter is usually still down at the resume notification: log it again once
             // it has had time to renegotiate.
             _ = Task.Run(async () =>
@@ -707,6 +741,7 @@ namespace StreamTweak
             catch { }
             // After the bridge: no CLIPSET can arrive while a password we hold is being cleared.
             try { _clipboardShare.Dispose(); } catch { }
+            try { _micShare.Dispose(); } catch { }
             _traySpeedTimer?.Stop();
             _traySpeedTimer = null;
             _metricsCollector.Dispose();
@@ -725,8 +760,18 @@ namespace StreamTweak
             _singleInstanceMutex?.Dispose();
         }
 
+        // An approval taken back while that device's microphone is in use, or opening (10.8.0).
+        private void StopMicrophoneOfRevokedClient()
+        {
+            if (_bridge.AuthService is not { } auth) return;
+            var approved = auth.GetClients().Where(c => c.Status == "approved").Select(c => c.UniqueId)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            _micShare.StopRevoked(approved.Contains);
+        }
+
         private void OnSystemSessionEnding(object sender, Microsoft.Win32.SessionEndingEventArgs e)
         {
+            try { _micShare.Stop("Windows is closing"); } catch { }
             if (_isAutoSessionActive)
             {
                 // Collect detected games BEFORE ending the session — mirrors HandleAutoStreamStop.

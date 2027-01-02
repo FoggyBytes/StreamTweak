@@ -36,6 +36,11 @@ namespace StreamTweak
             // On unless the user turned it off: the client side starts off (§79.6).
             ClipboardShare.Enabled = Services.ConfigService.GetBool("ShareClipboard", true);
 
+            // The same for the microphone (10.8.0): nothing is heard until the device turns it on.
+            Mic.MicShare.Enabled                = Services.ConfigService.GetBool("ShareMicrophone", true);
+            Mic.VirtualMicrophone.MakeDefault   = Services.ConfigService.GetBool("MicMakeDefault", true);
+            Mic.VirtualMicrophone.PreferVbCable = Services.ConfigService.GetBool("MicUseVbCable", false);
+
             ApplyXamlPerformanceOptIns();
 
             // COM wrappers, Application.Start, the dispatcher's SynchronizationContext and

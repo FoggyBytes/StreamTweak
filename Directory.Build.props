@@ -15,7 +15,7 @@
   <PropertyGroup>
     <Product>StreamTweak</Product>
     <Company>FoggyBytes</Company>
-    <Version>10.7.0</Version>
+    <Version>10.8.0</Version>
     <AssemblyVersion>$(Version).0</AssemblyVersion>
     <FileVersion>$(Version).0</FileVersion>
     <InformationalVersion>$(Version).0</InformationalVersion>

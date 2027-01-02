@@ -65,9 +65,7 @@ namespace StreamTweak
         private const long ClockSkewMs       = 60_000;   // accept ts within ±60 s
         private const int  MaxCertPemBytes   = 8 * 1024;
 
-        private static readonly string StatePath = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "StreamTweak", "bridgeclients.json");
+        private readonly string StatePath;
 
         private readonly object _lock = new();
         private List<BridgeClient> _clients = new();
@@ -109,7 +107,16 @@ namespace StreamTweak
         /// <summary>Raised whenever the client list changes (UI refresh).</summary>
         public event Action? ClientsChanged;
 
-        public BridgeAuthService() => Load();
+        public BridgeAuthService() : this(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "StreamTweak", "bridgeclients.json")) { }
+
+        /// <summary>With a list of its own, for the tests (10.8.0): never the user's.</summary>
+        internal BridgeAuthService(string statePath)
+        {
+            StatePath = statePath;
+            Load();
+        }
 
         // ── Enrollment ─────────────────────────────────────────────────────────
 

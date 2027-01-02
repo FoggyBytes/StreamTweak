@@ -128,6 +128,13 @@
                         </NavigationViewItem.Icon>
                     </NavigationViewItem>
 
+                    <!-- 10.8.0: StreamLight's microphone in this PC's games and voice apps. -->
+                    <NavigationViewItem Tag="Mic" Content="Microphone">
+                        <NavigationViewItem.Icon>
+                            <FontIcon Glyph="&#xE720;" FontFamily="Segoe MDL2 Assets"/>
+                        </NavigationViewItem.Icon>
+                    </NavigationViewItem>
+
                     <NavigationViewItem Tag="Apps" Content="Apps">
                         <NavigationViewItem.Icon>
                             <FontIcon Glyph="&#xE71D;" FontFamily="Segoe MDL2 Assets"/>

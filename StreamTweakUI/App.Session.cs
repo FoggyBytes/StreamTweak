@@ -281,6 +281,8 @@ namespace StreamTweak
                     }
                     else if (e.Event == LogParser.StreamingEvent.StreamStopped)
                     {
+                        _micShare.StreamEnded();
+
                         // The other half of a suppressed session. Without this the stop would
                         // still run the spatial-audio teardown for a session that, as far as
                         // everything else here is concerned, never happened.
@@ -609,6 +611,9 @@ namespace StreamTweak
             {
                 if (_isDebugModeActive) return;
                 if (!_isAutoSessionActive) return;
+
+                // Also for a session whose stop line was never written. Only if nothing streams.
+                _micShare.StreamEnded(0);
 
                 // The link goes back on its own: LinkSpeedManager arms a grace period so a
                 // client reconnecting within a minute doesn't pay for a second renegotiation.

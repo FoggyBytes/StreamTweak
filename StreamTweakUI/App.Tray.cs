@@ -99,12 +99,17 @@ namespace StreamTweak
                     : "\nXbox controllers: " + string.Join(" · ", found.Select((p, i) => $"{i + 1} {Level(p.Level)}{(p.Charging ? " ⚡" : "")}"));
             }
 
+            // 10.8.0: whose microphone this PC is hearing. No line while there is none.
+            string mic = "";
+            if (ViewModels.MicrophoneViewModel.UserName(_micShare) is { } who)
+                mic = $"\nMicrophone: {(who.Length > 20 ? who[..19] + "…" : who)}{(_micShare.IsMuted ? " (muted)" : "")}";
+
             // Windows caps a tray tooltip at 127 characters: a long adapter name gives way first.
             string streaming = _trayStreamingActive ? "Streaming: active" : "Streaming: inactive";
             string adapter = _adapterName;
-            int room = 127 - ("StreamTweak\n".Length + $": {speedText}\n".Length + streaming.Length + pads.Length);
+            int room = 127 - ("StreamTweak\n".Length + $": {speedText}\n".Length + streaming.Length + pads.Length + mic.Length);
             if (adapter.Length > room) adapter = room > 1 ? adapter[..(room - 1)] + "…" : "";
-            string tip = $"StreamTweak\n{adapter}: {speedText}\n{streaming}{pads}";
+            string tip = $"StreamTweak\n{adapter}: {speedText}\n{streaming}{pads}{mic}";
             _trayIcon.ToolTipText = tip.Length > 127 ? tip[..127] : tip;
         }
 

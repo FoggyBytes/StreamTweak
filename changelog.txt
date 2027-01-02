@@ -5,6 +5,28 @@ StreamTweak - ChangeLog - Developed by FoggyBytes
 https://github.com/FoggyBytes/StreamTweak
 
 -------------------------------------------------------------
+Version 10.8.0 - "The Open Mic Update" (02/01/2027)
+-------------------------------------------------------------
+
+Works with any StreamLight; the shared microphone and Epic's wallpapers need StreamLight 9.5.0.
+
+🎙️ SHARED MICROPHONE:
+• The microphone of the device you stream to, in this PC's games and voice apps — StreamLight 9.5.0 sends it while you stream and StreamTweak plays it into a virtual microphone, never into the speakers and never recorded; it stays off until the device turns it on
+• Setup › Microphone — accept it or not, see whose it is now, and set the virtual microphone up with one click: Steam's own, already on the PC with Steam, or VB-CABLE if you have it
+• The default microphone while in use — so games and voice apps pick it up by themselves; the previous one comes back at the end, even if StreamTweak was closed abruptly
+• In the tray icon's tooltip, whose microphone is in use and whether it is muted
+
+🎮 GAME LIBRARY:
+• Games from the new Epic Games Launcher — found with their names and covers; up to 10.7.0 StreamTweak knew only the previous launcher, and those games were missing
+• Wallpapers for Epic games that Steam does not have — StreamLight 9.5.0 shows Epic's own picture
+
+🔒 SECURITY:
+• The voice travels encrypted with a key made for each session, only from an approved device and only while a stream is live; the setup opens UDP port 47997 for StreamTweak alone, and the port is in use only while a microphone is
+
+🙏 THANKS:
+• Thanks to @FreeThunder11 (https://github.com/FoggyBytes/StreamLight/issues/68) for proposing the shared microphone, with a working prototype
+
+-------------------------------------------------------------
 Version 10.7.0 - "The Reliability Update" (29/12/2026)
 -------------------------------------------------------------
 

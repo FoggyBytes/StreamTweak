@@ -32,7 +32,11 @@ namespace StreamTweak
     ///     pixels (The Witcher 3 showed it on Home as a second cover). Logos come from Steam only.
     ///   • Xbox — displaycatalog by package family name: <c>SuperHeroArt</c> (3840). No logo: its
     ///     <c>Logo</c> purpose is the Store's square icon (≤ 300 px, often a JPEG), not a wordmark.
-    /// Epic, Ubisoft, Battle.net and EA answer only through Steam's search.
+    ///   • Epic — only for a game Steam's search answered it does not have (02/01/2027, Marcello's
+    ///     choice on the pictures themselves): the landscape picture of the launcher's own catalog
+    ///     on this PC (<see cref="EpicLibrary"/>), as it is. ⚠️ The title is printed in it, so NEVER
+    ///     a logo beside it, here or in StreamLight, which tells it by the source "epic".
+    /// Ubisoft, Battle.net and EA answer only through Steam's search.
     ///
     /// Results are kept in gameart.json for a week (an empty one for a day), so a client asking
     /// for the focused game and its neighbours costs the stores one lookup per game per week.
@@ -95,12 +99,13 @@ namespace StreamTweak
             return new JsonObject { ["v"] = 1, ["known"] = true, ["pending"] = true }.ToJsonString();
         }
 
-        private static string Reply(Art a) => new JsonObject
+        internal static string Reply(Art a) => new JsonObject
         {
             ["v"] = 1, ["known"] = true,
             // A GOG answer cached before the 26/11/2026 review carries gamesdb's "logo", which is
-            // the opaque 1600 × 740 banner, not a logo: it is never handed out.
-            ["hero"] = a.Hero, ["logo"] = a.Source == "gog" ? "" : a.Logo, ["source"] = a.Source,
+            // the opaque 1600 × 740 banner, not a logo: it is never handed out. Epic's picture has
+            // the title printed in it.
+            ["hero"] = a.Hero, ["logo"] = a.Source is "gog" or "epic" ? "" : a.Logo, ["source"] = a.Source,
         }.ToJsonString();
 
         // Store + id when there is one, so a renamed game keeps its pictures; the name otherwise.
@@ -141,11 +146,21 @@ namespace StreamTweak
             // Every other store: the same game on Steam, matched by its exact name.
             if (g.Store != "Steam")
             {
-                int? found = await SteamIdByNameAsync(g.Name);
+                (int? found, bool answered) = await SteamIdByNameAsync(g.Name);
                 if (found is int id)
                 {
                     var steam = await SteamArtAsync(id);
                     if (steam != null) return steam;
+                }
+                // Only when Steam answered that it has no such game: with Steam out of reach, a
+                // game that has its own wallpaper and logo there would keep Epic's for a week.
+                else if (answered && g.Store == "Epic Games" && !string.IsNullOrEmpty(g.StoreId)
+                         && EpicLibrary.WideUrl(EpicLibrary.ThisPc(), g.StoreId) is { } wide
+                         && Uri.TryCreate(wide, UriKind.Absolute, out var address))
+                {
+                    // Escaped: some of Epic's addresses carry spaces.
+                    string hero = await FirstImageAsync(new[] { address.AbsoluteUri });
+                    if (hero.Length > 0) return new Art(hero, "", "epic", DateTime.UtcNow);
                 }
             }
 
@@ -248,43 +263,47 @@ namespace StreamTweak
         /// worse than none. First the same name (letters and digits only, case aside); then, when
         /// there is none, the same name without its edition ("… - Game of the Year Edition", "GOTY",
         /// "Director's Cut", "(Remastered)"…), on both sides, and only when exactly one game matches
-        /// (26/11/2026: the store names of other stores carry editions Steam's often does not).</summary>
-        private static async Task<int?> SteamIdByNameAsync(string name)
+        /// (26/11/2026: the store names of other stores carry editions Steam's often does not).
+        /// <c>Answered</c> is false when Steam could not be asked: then "none" proves nothing.</summary>
+        private static async Task<(int? Id, bool Answered)> SteamIdByNameAsync(string name)
         {
             string want = Normalise(name);
-            if (want.Length == 0) return null;
-            var found = await SteamSearchAsync(name);
+            if (want.Length == 0) return (null, false);
+            var found = new List<(int Id, string Name)>();
+            bool answered = await SteamSearchAsync(name, found);
             foreach (var (id, n) in found)
-                if (Normalise(n) == want) return id;
+                if (Normalise(n) == want) return (id, true);
 
             string baseName = WithoutEdition(name);
             string wantBase = Normalise(baseName);
-            if (wantBase.Length == 0) return null;
+            if (wantBase.Length == 0) return (null, answered);
             if (!string.Equals(baseName, name.Trim(), StringComparison.Ordinal))
-                found.AddRange(await SteamSearchAsync(baseName));
+                answered &= await SteamSearchAsync(baseName, found);
             var ids = found.Where(f => Normalise(WithoutEdition(f.Name)) == wantBase)
                            .Select(f => f.Id).Distinct().ToList();
-            return ids.Count == 1 ? ids[0] : null;
+            return (ids.Count == 1 ? ids[0] : null, answered);
         }
 
-        private static async Task<List<(int Id, string Name)>> SteamSearchAsync(string term)
+        /// <summary>Adds what Steam's store search finds to <paramref name="list"/>; false when it
+        /// did not answer.</summary>
+        private static async Task<bool> SteamSearchAsync(string term, List<(int Id, string Name)> list)
         {
-            var list = new List<(int, string)>();
             string url = "https://store.steampowered.com/api/storesearch/?cc=US&l=english&term="
                        + Uri.EscapeDataString(term.Trim());
             try
             {
                 using var doc = JsonDocument.Parse(await _http.GetStringAsync(url));
-                if (!doc.RootElement.TryGetProperty("items", out var items)) return list;
+                if (!doc.RootElement.TryGetProperty("items", out var items)) return false;
                 foreach (var it in items.EnumerateArray())
                 {
                     if (Str(it, "type") != "app") continue;
                     if (it.TryGetProperty("id", out var id) && id.TryGetInt32(out int v))
                         list.Add((v, Str(it, "name")));
                 }
+                return true;
             }
             catch (Exception ex) { DebugLogger.Log($"GameArt: Steam search — {ex.Message}"); }
-            return list;
+            return false;
         }
 
         // The words that name an edition, not a game. ⚠️ Kept identical to StreamLight's

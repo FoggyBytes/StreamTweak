@@ -213,7 +213,9 @@ namespace StreamTweak
             {
                 string selector = MediaDevice.GetAudioRenderSelector();
                 var devices = await DeviceInformation.FindAllAsync(selector);
-                return devices.Select(d => d.Name).ToList();
+                // The playing end of the virtual microphone (10.8.0) is no output: nobody hears it.
+                return devices.Select(d => d.Name)
+                    .Where(n => !n.Contains("Steam Streaming Microphone", StringComparison.OrdinalIgnoreCase)).ToList();
             }
             catch { return new List<string>(); }
         }

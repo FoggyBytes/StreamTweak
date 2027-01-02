@@ -37,6 +37,8 @@
     <Compile Include="..\StreamTweak.Core\AppsJsonFile.cs" Link="Shared\AppsJsonFile.cs" />
     <Compile Include="..\StreamTweak.Core\AppsJsonPipe.cs" Link="Shared\AppsJsonPipe.cs" />
     <Compile Include="..\StreamTweak.Core\ServerInstall.cs" Link="Shared\ServerInstall.cs" />
+    <!-- Which file may be installed as the virtual microphone (10.8.0). -->
+    <Compile Include="..\StreamTweak.Core\Mic\SteamMicDriver.cs" Link="Shared\SteamMicDriver.cs" />
   </ItemGroup>
 
 </Project>

@@ -166,6 +166,26 @@ namespace StreamTweak
         /// <summary>Turns the connected controllers off now; the service's outcome, or null.</summary>
         public static string? TurnOffXboxControllersNow() => Ask(new { Command = "XboxOffNow" });
 
+        // ── The virtual microphone (10.8.0) ───────────────────────────────────
+
+        /// <summary>Installs Steam's own driver, which Steam left on this PC. Takes no argument: see
+        /// SteamMicDriver. "OK", "OK:restart" or "ERROR:&lt;reason&gt;".</summary>
+        public static string SetUpVirtualMicrophone()
+        {
+            try
+            {
+                using var client = new NamedPipeClientStream(".", PipeName, PipeDirection.InOut);
+                client.Connect(PipeTimeoutMs);
+
+                using var writer = new StreamWriter(client, leaveOpen: true) { AutoFlush = true };
+                using var reader = new StreamReader(client, leaveOpen: true);
+
+                writer.WriteLine(JsonSerializer.Serialize(new { Command = "SetupMic" }));
+                return reader.ReadLine() ?? "ERROR:no answer";
+            }
+            catch { return "ERROR:no service"; }
+        }
+
         private static string? Ask(object command, bool json = false)
         {
             try

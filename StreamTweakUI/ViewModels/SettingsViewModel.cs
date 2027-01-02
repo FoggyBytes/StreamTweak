@@ -23,7 +23,7 @@ namespace StreamTweak.ViewModels
         public string AppVersion { get; } =
             Assembly.GetExecutingAssembly().GetName().Version is { } v
                 ? $"{v.Major}.{v.Minor}.{v.Build}"
-                : "10.7.0";
+                : "10.8.0";
 
         // ── Update notice (mirrors AppStateService) ───────────────────────────
         // Rebroadcasts the centralized GitHub-release poll into properties the
@@ -254,7 +254,7 @@ namespace StreamTweak.ViewModels
         // Show only the bare device name. Older enrollments were stored with a
         // "StreamLight @ " prefix (DecodeClientName no longer adds it); strip it here so
         // existing entries display cleanly too.
-        private static string StripStreamLightPrefix(string? name)
+        internal static string StripStreamLightPrefix(string? name)
         {
             const string prefix = "StreamLight @ ";
             if (string.IsNullOrEmpty(name)) return "";

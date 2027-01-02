@@ -1,9 +1,9 @@
 ; =====================================================
-; StreamTweak v10.7.0 - GitHub Release Installer
+; StreamTweak v10.8.0 - GitHub Release Installer
 ; WinUI 3 (Windows App SDK 2.6) unpackaged deployment, .NET 10
 ; =====================================================
 #define MyAppName "StreamTweak"
-#define MyAppVersion "10.7.0"
+#define MyAppVersion "10.8.0"
 #define MyAppPublisher "FoggyBytes"
 #define MyAppExeName "StreamTweakUI.exe"
 #define MyAppURL "https://github.com/FoggyBytes/StreamTweak"
@@ -12,6 +12,9 @@
 ; The TCP bridge StreamLight talks to (StreamTweakBridge.Port). Keep the two in step.
 #define BridgePort "47998"
 #define BridgeRuleName "StreamTweak Bridge"
+; The microphone StreamLight shares (10.8.0, UDP): MicShare.Port. Keep the two in step.
+#define MicPort "47997"
+#define MicRuleName "StreamTweak Microphone"
 
 #include "CodeDependencies.iss"
 
@@ -296,7 +299,7 @@ begin
     '•  This host''s GPU, encoder, VRAM, temperature and CPU in the game overlay' + #13#10 +
     '•  Store badges, game logos and wallpapers for your synced games' + #13#10 +
     '•  Per-session quality grading, charts and delivered-vs-target bitrate' + #13#10 +
-    '•  Shared clipboard while you stream — encrypted, passwords cleared' + #13#10 +
+    '•  Shared clipboard and microphone while you stream — both encrypted' + #13#10 +
     '•  Sleep, restart or power this host off, or update it, from the client' + #13#10 +
     '•  The host from the sofa — dashboard, sessions, library, apps, Sentinel' + #13#10 +
     '•  Windows'' touch keyboard on this host, opened from the controller' + #13#10 +
@@ -334,7 +337,7 @@ begin
   StreamLightLinkLabel.AutoSize := True;
 end;
 
-// ── Windows Firewall rule for the bridge (9.2.1) ─────────────────────────────
+// ── Windows Firewall rules for the bridge (9.2.1) and the microphone (10.8.0) ─
 // StreamTweakUI.exe listens on TCP {#BridgePort} for StreamLight, and until 9.2.1 nothing
 // opened that port: with the firewall on, the client could not reach the host and showed
 // "Not found on this host" (StreamTweak issue #12). The bridge only ever worked where a
@@ -350,11 +353,17 @@ end;
 // itself refuses unapproved clients (mandatory auth since 7.2.0). Any address, so a
 // client on Tailscale reaches it as well. netsh failing (firewall service disabled) is
 // ignored: there is nothing to open then.
-procedure RemoveBridgeFirewallRule;
+//
+// 10.8.0: the same for the voice of a StreamLight that shares its microphone, UDP {#MicPort}.
+// The app holds that port open only while a microphone is in use, and drops whatever was not
+// sealed with the key of that session.
+procedure RemoveFirewallRules;
 var
   ResultCode: Integer;
 begin
   Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="{#BridgeRuleName}"',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\netsh.exe'), 'advfirewall firewall delete rule name="{#MicRuleName}"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
@@ -384,7 +393,7 @@ begin
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
-procedure AddBridgeFirewallRule(const ExePath: String);
+procedure AddFirewallRules(const ExePath: String);
 var
   ResultCode: Integer;
 begin
@@ -392,6 +401,11 @@ begin
     'advfirewall firewall add rule name="{#BridgeRuleName}" dir=in action=allow' +
     ' program="' + ExePath + '" protocol=TCP localport={#BridgePort} profile=any enable=yes' +
     ' description="Lets StreamLight reach StreamTweak on this host."',
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\netsh.exe'),
+    'advfirewall firewall add rule name="{#MicRuleName}" dir=in action=allow' +
+    ' program="' + ExePath + '" protocol=UDP localport={#MicPort} profile=any enable=yes' +
+    ' description="Lets StreamLight send its microphone to StreamTweak on this host."',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;
 
@@ -506,10 +520,10 @@ begin
     // Start the service immediately
     Exec(ExpandConstant('{sys}\sc.exe'), 'start ' + '{#ServiceName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
-    // Open the bridge port to clients (9.2.1) — see AddBridgeFirewallRule.
-    RemoveBridgeFirewallRule;
+    // Open the bridge's port to clients (9.2.1), and the microphone's (10.8.0) — see AddFirewallRules.
+    RemoveFirewallRules;
     RemoveBridgeBlockRules(AppDir + '\{#MyAppExeName}');
-    AddBridgeFirewallRule(AppDir + '\{#MyAppExeName}');
+    AddFirewallRules(AppDir + '\{#MyAppExeName}');
   end;
 end;
 
@@ -526,8 +540,9 @@ begin
     // ...and the logon task, if the user chose Priority instead. Without this the task
     // survives the uninstall and fails at every logon, forever, launching an exe that is gone.
     Exec(ExpandConstant('{sys}\schtasks.exe'), '/Delete /TN "StreamTweak Startup" /F', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    // ...and the bridge's firewall rule (9.2.1), which would otherwise outlive the exe.
-    RemoveBridgeFirewallRule;
+    // ...and the firewall rules (9.2.1, 10.8.0), which would otherwise outlive the exe. The virtual
+    // microphone stays: it is Steam's.
+    RemoveFirewallRules;
     // ...and the service's settings and log (10.3.0): the Xbox controller switches in HKLM and
     // %ProgramData%\FoggyBytes\StreamTweak. FoggyBytes itself goes only if StreamLight left nothing.
     RegDeleteKeyIncludingSubkeys(HKLM, 'SOFTWARE\FoggyBytes\StreamTweak');

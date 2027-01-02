@@ -36,7 +36,7 @@ Everything below is in the current release, whichever version first introduced i
 
 **🧭 Status and Setup** *(10.0.0)*
 - **Status** — the page StreamTweak opens on: a header drawn from the covers of the games on this PC, saying whether the host is ready to stream, with its link speed, the games listed and the last session's grade; a device asking for access, with its PIN and *Approve*, *Approve with host management* or *Deny*; the stream running now, with *Return to client*; then one tile per component, in the sidebar's two blocks — Setup: service, bridge port, streaming server, library, network, managed apps; *(10.3.0)* This PC: NVIDIA Sentinel, spatial audio, Xbox controllers and Hue Sync, the last two when they are in use — green, amber or red, each opening the page that sets it. On a first run the same page walks through the four steps that matter
-- **Setup** and *(10.3.0)* **This PC** — what you set once on this host, in two blocks of the sidebar: Setup for what a stream needs between host and client — Clients, Network, Apps — and This PC for the devices a stream touches — NVIDIA Sentinel, Spatial audio, *(10.3.0)* Xbox controllers and *(10.1.0)* Hue Sync — the same names StreamLight uses. Apps, spatial audio and Sentinel can also be switched from StreamLight 8.0's StreamTweak section, by a device with Host management. The everyday switches and the live figures are on the client
+- **Setup** and *(10.3.0)* **This PC** — what you set once on this host, in two blocks of the sidebar: Setup for what a stream needs between host and client — Clients, Network, *(10.8.0)* Microphone, Apps — and This PC for the devices a stream touches — NVIDIA Sentinel, Spatial audio, *(10.3.0)* Xbox controllers and *(10.1.0)* Hue Sync — the same names StreamLight uses. Apps, spatial audio and Sentinel can also be switched from StreamLight 8.0's StreamTweak section, by a device with Host management. The everyday switches and the live figures are on the client
 
 **🌐 Network**
 - **Link-speed switch** — the client reads its own wired link and asks the host to match it **before** connecting; the stream starts once the change is confirmed. This is what fixes the packet loss and latency spikes caused by host and client NICs negotiating at different speeds — a 2.5 Gbps host feeding a 1 Gbps handheld sends each frame as a burst the slower link cannot drain, and the few packets carrying audio die first
@@ -62,6 +62,7 @@ Everything below is in the current release, whichever version first introduced i
 
 **🎮 Game library sync**
 - **Multi-store discovery** — Steam, Epic Games, GOG, Ubisoft Connect, Xbox / Game Pass, EA App and Battle.net, synced into the streaming server's app list without touching entries you created by hand
+- *(10.8.0)* **Epic's new launcher** — its games are found with their names and covers, as the previous launcher's still are
 - **Native cover art** — fetched from each store and cached as PNG. A cover has to be full size to be accepted, so the search carries on past the small thumbnail a launcher keeps for its own grid, and a cover already downloaded is never replaced by a smaller one
 - **Each store launched the way it expects** — Steam and Epic through their launcher's own protocol, Xbox through the UWP shell, Battle.net through its client. Most Epic games cannot be started from their executable at all: the entitlement tokens arrive on the command line from the launcher
 - *(10.4.0)* **Past the launcher** — when a store says the program it starts is a launcher in front of the game, the server gets the game's own program instead: The Witcher 3 from GOG starts `witcher3.exe`, not the REDlauncher. GOG writes this in each game's folder, so nothing is guessed from file names
@@ -113,17 +114,17 @@ These cross the bridge and need both apps. The version shown is the **minimum St
 - **Remote Windows Update** *(3.3.0+)* — scan, classify and install updates on the host and reboot it, or finish the ones waiting with a restart, all from the client with no keyboard on the host. The privileged work runs in the LocalSystem service
 - **Tailscale presence** *(3.0.0+)* — the host's `100.x.y.z` address is offered over `TAILSCALE`, and the client tracks it on the host's single tile alongside the LAN address
 - **Shared clipboard** *(6.3.0+)* — text copied on either side pastes on the other while a stream runs, up to 32 KB, sealed with a per-stream AES key that only the device's certificate can open. Passwords are cleared on the receiving side within 60 seconds. Switched in Settings here, and on the device too
+- **Shared microphone** *(9.5.0+)* — the microphone of the device you stream to, in this PC's games and voice apps, over an encrypted UDP stream on port 47997 that is open only while it is in use. It is played into a virtual microphone — Steam's own, installed with one click from *Setup › Microphone*, or VB-CABLE — which can become the default one meanwhile; the previous one comes back at the end. Nothing is recorded
 - **Touch keyboard** *(9.3.0+)* — with Mouse control on, the device's View button opens Windows' touch keyboard here and closes it again, over `KEYBOARD`. Windows has no shortcut for it; a device talking to an older host opens the classic On-Screen Keyboard instead
 - **Hue Sync** *(8.4.0+)* — StreamLight's Hue Sync tab reads the bridge's areas and who has the lights over `HUESYNC`, starts pairing with `HUEPAIR` and sets the two rules with `SETHUE`, with Host management; no address, key or area ever comes from the client. *Take back*, which restarts Hue Sync on the client, needs nothing from this host
 
-## ✨ What's New in 10.7.0 — "The Reliability Update"
+## ✨ What's New in 10.8.0 — "The Open Mic Update"
 
-Works with any StreamLight.
+Works with any StreamLight; the microphone needs StreamLight 9.5.0.
 
-- **The streaming server's list is safe in every case** — checked before each change, with the previous version kept beside it as `apps.json.streamtweak.bak`; a damaged list is left as it is instead of being replaced
-- **A game that was not found is not a game uninstalled** — with a drive disconnected or a store that cannot be read, its games keep their place, their exclusions and their commands
-- **Games with the same name from different stores** — each has its own entry on the server, with the store added to its name
-- **Fixes** — sessions left unfinished in the history when two games shared a name, and Xbox games that did not start after a failed package lookup
+- **Shared microphone** — the microphone of the device you stream to is heard in this PC's games and voice apps, encrypted on the way and never recorded. *Setup › Microphone* sets it up once
+- **Epic's new launcher** — its games are in the library again, with their names and covers
+- **Epic wallpapers** — an Epic game that Steam does not have gives StreamLight 9.5.0 Epic's own picture
 
 ## 🏗️ Architecture
 
@@ -133,7 +134,7 @@ Three components:
 - **`StreamTweak.Core`** — shared logic: NIC control, audio, game library, telemetry, NVIDIA Sentinel, Tailscale detection, the TCP bridge
 - **`StreamTweakService.exe`** — a LocalSystem Windows Service reached over a named pipe, which performs the NIC changes, host-asset writes and Windows Update work, so no UAC prompt ever appears
 
-The bridge is a TCP listener on **port 47998** (LAN, line-delimited ASCII). Commands accepted from StreamLight: `NETINFO`, `SETSPEED`, `RESTORE`, `STATUS`, `STATS`, `APPSTORES`, `TAILSCALE`, `SESSIONDATA`, `GAMESTATE`, `LASTSESSION`, `LOCKSTATE`, `UNLOCKBEGIN` / `UNLOCKEND`, `KEYBOARD`, and the power and update set `POWERCAPS`, `POWER`, `SHUTDOWN`, `SHUTDOWN_UPDATE`, `UPDATESTATE`, `UPDATECHECK`, `UPDATE_NOW`, `UPDATEPROGRESS`. A client negotiates with `CAPS`, enrolls its Moonlight certificate once with `ENROLL`, and signs every command afterwards with `AUTH1` (RSA-SHA256). Destructive commands additionally require a verified signature.
+The bridge is a TCP listener on **port 47998** (LAN, line-delimited ASCII). Commands accepted from StreamLight: `NETINFO`, `SETSPEED`, `RESTORE`, `STATUS`, `STATS`, `APPSTORES`, `TAILSCALE`, `SESSIONDATA`, `GAMESTATE`, `LASTSESSION`, `LOCKSTATE`, `UNLOCKBEGIN` / `UNLOCKEND`, `KEYBOARD`, `MICSTART` / `MICEND`, and the power and update set `POWERCAPS`, `POWER`, `SHUTDOWN`, `SHUTDOWN_UPDATE`, `UPDATESTATE`, `UPDATECHECK`, `UPDATE_NOW`, `UPDATEPROGRESS`. A client negotiates with `CAPS`, enrolls its Moonlight certificate once with `ENROLL`, and signs every command afterwards with `AUTH1` (RSA-SHA256). Destructive commands additionally require a verified signature.
 
 ```
 StreamLight (Qt, client PC)

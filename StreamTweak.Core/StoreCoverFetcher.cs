@@ -23,7 +23,7 @@ namespace StreamTweak
     /// Resolution order for non-Steam games:
     ///   1. Steam CDN (via the AppId the scanner recorded for Steam games — no search needed)
     ///   2. Store-native source:
-    ///        Epic Games  → catcache.bin (local CDN URL cache, no API call needed)
+    ///        Epic Games  → the launcher's own catalog on this PC (EpicLibrary, no API call needed)
     ///        GOG         → local GOG Galaxy SQLite DB + webcache
     ///        Ubisoft     → local YAML config + ubistatic3-a.akamaihd.net CDN
     ///        Xbox        → Steam Store search by name (portrait cover) → local MicrosoftGame.config logos (fallback)
@@ -66,7 +66,7 @@ namespace StreamTweak
 
             if (toFetch.Count == 0) return;
 
-            var epicUrls = await LoadEpicCatalogUrlsAsync();
+            var epicUrls = await Task.Run(() => EpicLibrary.CoverUrls(EpicLibrary.ThisPc()));
             var ubisoftThumbs = LoadUbisoftThumbImages();
             var bnetUrls = LoadBattleNetCoverUrls();
 
@@ -230,55 +230,6 @@ namespace StreamTweak
                 }
             }
             catch { return false; }
-        }
-
-        // ── Epic: catcache.bin ────────────────────────────────────────────────
-        // catcache.bin is a base64-encoded JSON array of catalog items maintained by
-        // the Epic Games Launcher. Each item has CatalogItemId and keyImages[].
-        // This gives us direct CDN URLs without any API call.
-
-        private static async Task<Dictionary<string, string>> LoadEpicCatalogUrlsAsync()
-        {
-            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            try
-            {
-                string binPath = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                    "Epic", "EpicGamesLauncher", "Data", "Catalog", "catcache.bin");
-                if (!File.Exists(binPath)) return result;
-
-                string b64 = await File.ReadAllTextAsync(binPath);
-                byte[] decoded = Convert.FromBase64String(b64.Trim());
-                using var doc = JsonDocument.Parse(Encoding.UTF8.GetString(decoded));
-
-                if (doc.RootElement.ValueKind != JsonValueKind.Array) return result;
-
-                foreach (var item in doc.RootElement.EnumerateArray())
-                {
-                    if (!item.TryGetProperty("id", out var idEl)) continue;
-                    string? id = idEl.GetString();
-                    if (string.IsNullOrEmpty(id)) continue;
-
-                    if (!item.TryGetProperty("keyImages", out var keyImages)) continue;
-
-                    string? bestUrl = null;
-                    foreach (var img in keyImages.EnumerateArray())
-                    {
-                        string? type = img.TryGetProperty("type", out var t) ? t.GetString() : null;
-                        string? url = img.TryGetProperty("url", out var u) ? u.GetString() : null;
-                        if (string.IsNullOrEmpty(url)) continue;
-
-                        if (type == "DieselGameBoxTall") { bestUrl = url; break; }
-                        if (type == "DieselGameBox") bestUrl ??= url;
-                        else bestUrl ??= url;
-                    }
-
-                    if (!string.IsNullOrEmpty(bestUrl))
-                        result[id] = bestUrl;
-                }
-            }
-            catch { }
-            return result;
         }
 
         // ── GOG: local Galaxy SQLite DB ───────────────────────────────────────

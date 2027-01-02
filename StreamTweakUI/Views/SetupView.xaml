@@ -853,6 +853,86 @@
                 </StackPanel>
             </StackPanel>
 
+            <!-- ═══ MICROPHONE (10.8.0) ═══ -->
+            <StackPanel x:Name="PanelMic" Style="{StaticResource ST8_PanelRoot}" Visibility="Collapsed">
+                <TextBlock Text="The microphone of the device you stream to, in this PC's games and voice apps." Style="{StaticResource ST9_PageSubtitle}" TextWrapping="Wrap"/>
+
+                <InfoBar Visibility="{x:Bind Mic.HasStatus, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"
+                         IsOpen="{x:Bind Mic.HasStatus, Mode=OneWay}"
+                         Severity="{x:Bind Mic.StatusIsError, Mode=OneWay, Converter={StaticResource BoolToInfoBarSeverityConverter}}"
+                         Message="{x:Bind Mic.StatusText, Mode=OneWay}"
+                         IsClosable="True" Closed="MicStatus_Closed">
+                    <InfoBar.Resources><SolidColorBrush x:Key="InfoBarInformationalSeverityIconBackground" Color="#4ade80"/></InfoBar.Resources>
+                </InfoBar>
+
+                <StackPanel Spacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <TextBlock Text="SHARED MICROPHONE" Style="{StaticResource ST_SectionLabel}" VerticalAlignment="Center"/>
+                        <ctrl:InfoHint Term="Shared Microphone" Tip="What the device hears during a stream is played into a virtual microphone here, never into the speakers. Nothing is recorded."/>
+                    </StackPanel>
+                    <Border Style="{StaticResource ST8_GroupCard}">
+                        <StackPanel>
+                            <Border Style="{StaticResource ST8_Row}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
+                                        <TextBlock Text="Accept StreamLight's microphone" Style="{StaticResource ST_RowLabel}"/>
+                                        <TextBlock Text="Approved devices, while streaming. The device must turn it on too · StreamLight 9.5.0 or later." Style="{StaticResource ST_RowDescription}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <ToggleSwitch Grid.Column="1" Style="{StaticResource ST_Toggle}" IsOn="{x:Bind Mic.Accept, Mode=TwoWay}"
+                                                  AutomationProperties.Name="Accept StreamLight's microphone" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource ST8_Row}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
+                                        <TextBlock Text="Virtual microphone" Style="{StaticResource ST_RowLabel}"/>
+                                        <TextBlock Text="{x:Bind Mic.DeviceText, Mode=OneWay}" Style="{StaticResource ST_RowDescription}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                        <ProgressRing IsActive="{x:Bind Mic.IsInstalling, Mode=OneWay}" Width="18" Height="18"
+                                                      Visibility="{x:Bind Mic.IsInstalling, Mode=OneWay, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                                        <Button Content="Set up" Style="{StaticResource ST_ButtonGreen}" IsEnabled="{x:Bind Mic.CanSetUp, Mode=OneWay}"
+                                                Visibility="{x:Bind Mic.SetUpVisibility, Mode=OneWay}" Click="MicSetUp_Click"/>
+                                        <ComboBox MinWidth="240" SelectedIndex="{x:Bind Mic.DeviceIndex, Mode=TwoWay}" AutomationProperties.Name="Virtual microphone"
+                                                  Visibility="{x:Bind Mic.ChoiceVisibility, Mode=OneWay}">
+                                            <ComboBoxItem Content="Steam Streaming Microphone"/>
+                                            <ComboBoxItem Content="VB-CABLE"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                            <Border Style="{StaticResource ST8_Row}" BorderThickness="0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="2" Margin="0,0,16,0">
+                                        <TextBlock Text="Make it the default microphone while in use" Style="{StaticResource ST_RowLabel}"/>
+                                        <TextBlock Text="The previous one comes back at the end." Style="{StaticResource ST_RowDescription}" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                    <ToggleSwitch Grid.Column="1" Style="{StaticResource ST_Toggle}" IsOn="{x:Bind Mic.MakeDefault, Mode=TwoWay}"
+                                                  IsEnabled="{x:Bind Mic.Accept, Mode=OneWay}"
+                                                  AutomationProperties.Name="Make it the default microphone while in use" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <StackPanel Spacing="8">
+                    <TextBlock Text="NOW" Style="{StaticResource ST_SectionLabel}"/>
+                    <Border Style="{StaticResource ST8_GroupCard}">
+                        <Border Style="{StaticResource ST8_Row}" BorderThickness="0">
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Text="{x:Bind Mic.NowTitle, Mode=OneWay}" Style="{StaticResource ST_RowLabel}"/>
+                                <TextBlock Text="{x:Bind Mic.NowHint, Mode=OneWay}" Style="{StaticResource ST_RowDescription}" TextWrapping="Wrap"
+                                           Visibility="{x:Bind Mic.NowHintVisibility, Mode=OneWay}"/>
+                            </StackPanel>
+                        </Border>
+                    </Border>
+                </StackPanel>
+            </StackPanel>
+
           </Grid>
           </StackPanel>
         </ScrollViewer>

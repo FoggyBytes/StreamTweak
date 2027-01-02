@@ -107,6 +107,9 @@
                     <local:GlossaryRow Term="Steam Streaming Speakers"
                                        Definition="Virtual audio device created by Steam during a remote play session."/>
 
+                    <local:GlossaryRow Term="Shared Microphone"
+                                       Definition="The microphone of the device you stream to, heard by this PC's games and voice apps (StreamLight 9.5.0). It is sent encrypted and played into a virtual microphone: Steam Streaming Microphone, which comes with Steam, or VB-CABLE. StreamTweak does not record it."/>
+
                     <!-- ── NVIDIA ── -->
                     <TextBlock Text="// NVIDIA"
                                FontSize="11" FontWeight="SemiBold"

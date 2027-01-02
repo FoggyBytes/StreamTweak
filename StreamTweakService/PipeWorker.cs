@@ -258,6 +258,18 @@ public class PipeWorker : BackgroundService
                         break;
                     }
 
+                    // Steam's virtual microphone (10.8.0). Takes nothing from the caller.
+                    case "SETUPMIC":
+                    {
+                        string reply = await Task.Run(() => SteamMicSetup.Install(m =>
+                        {
+                            _logger.LogInformation("{Message}", m);
+                            ServiceLog.Write(m);
+                        }), ct);
+                        await writer.WriteLineAsync(reply);
+                        break;
+                    }
+
                     // GPU power readings for the session timeline (9.2.0). Read-only.
                     case "GPUPOWERSTATE":
                         await writer.WriteLineAsync(JsonSerializer.Serialize(_gpuPower.GetState()));

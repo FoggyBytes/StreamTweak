@@ -265,65 +265,9 @@ namespace StreamTweak
 
         // ── Epic Games ────────────────────────────────────────────────────────
 
-        private static IEnumerable<DiscoveredGame> ScanEpic(ScanReport report)
-        {
-            string manifestDir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-                "Epic", "EpicGamesLauncher", "Data", "Manifests");
-            if (!Directory.Exists(manifestDir)) yield break;
-            report.Complete.Add("Epic Games");
-
-            foreach (string item in Directory.GetFiles(manifestDir, "*.item"))
-            {
-                DiscoveredGame? game = null;
-                try
-                {
-                    string json = File.ReadAllText(item);
-                    using var doc = JsonDocument.Parse(json);
-                    var root = doc.RootElement;
-
-                    if (root.TryGetProperty("bIsApplication", out var isApp) && !isApp.GetBoolean())
-                        continue;
-
-                    if (!root.TryGetProperty("DisplayName", out var nameEl)) { report.Partial.Add("Epic Games"); continue; }
-                    if (!root.TryGetProperty("LaunchExecutable", out var exeEl)) { report.Partial.Add("Epic Games"); continue; }
-                    if (!root.TryGetProperty("InstallLocation", out var locEl)) { report.Partial.Add("Epic Games"); continue; }
-
-                    string name = nameEl.GetString() ?? "";
-                    if (string.IsNullOrWhiteSpace(name)) { report.Partial.Add("Epic Games"); continue; }
-
-                    // CatalogItemId is used as StoreId for cover art lookup in catcache.bin
-                    string? catalogItemId = root.TryGetProperty("CatalogItemId", out var cidEl)
-                        ? cidEl.GetString() : null;
-
-                    // The three ids the launcher protocol wants. Running the game's exe cannot
-                    // work for most Epic titles however the launcher is started: the entitlement
-                    // and Epic Online Services tokens are handed over on the command line, so a
-                    // direct launch runs the intro and then exits — which is exactly what
-                    // Alan Wake 2 does. Only the launcher can start it properly.
-                    string? appName   = root.TryGetProperty("AppName", out var anEl) ? anEl.GetString() : null;
-                    string? nameSpace = root.TryGetProperty("CatalogNamespace", out var nsEl) ? nsEl.GetString() : null;
-
-                    string? launchId = null;
-                    if (!string.IsNullOrWhiteSpace(appName))
-                    {
-                        // The triple form disambiguates editions and DLC that share a name; the
-                        // bare app name is the documented fallback when a manifest lacks the rest.
-                        launchId = (!string.IsNullOrWhiteSpace(nameSpace) && !string.IsNullOrWhiteSpace(catalogItemId))
-                            ? $"{nameSpace}:{catalogItemId}:{appName}"
-                            : appName;
-                    }
-
-                    string installLocation = locEl.GetString() ?? "";
-                    string exePath = Path.Combine(installLocation, exeEl.GetString() ?? "");
-                    game = new DiscoveredGame(name, "Epic Games", null, exePath, catalogItemId,
-                                              InstallDir: installLocation, LaunchId: launchId);
-                }
-                catch { report.Partial.Add("Epic Games"); }
-
-                if (game != null) yield return game;
-            }
-        }
+        // Two launchers, two places: see EpicLibrary.
+        private static IEnumerable<DiscoveredGame> ScanEpic(ScanReport report) =>
+            EpicLibrary.Scan(report, EpicLibrary.ThisPc());
 
         // ── GOG ───────────────────────────────────────────────────────────────
 

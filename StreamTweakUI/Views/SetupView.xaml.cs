@@ -25,6 +25,7 @@ namespace StreamTweak.Views
         public AppsViewModel          AppsVm  { get; } = new AppsViewModel();
         public HueSyncViewModel       Hue     { get; } = new HueSyncViewModel();
         public XboxControllersViewModel Xbox  { get; } = new XboxControllersViewModel();
+        public MicrophoneViewModel    Mic     { get; } = new MicrophoneViewModel();
 
         // Guard: true while we programmatically set the audio toggles.
         private bool _updatingToggles;
@@ -65,8 +66,9 @@ namespace StreamTweak.Views
             AppsVm.Load();
             Hue.Start(DispatcherQueue);
             Xbox.Start(DispatcherQueue);
+            Mic.Start(DispatcherQueue);
 
-            // The sidebar item's tag: Clients, Network, Apps, Audio, Sentinel, Hue or Xbox.
+            // The sidebar item's tag: Clients, Network, Mic, Apps, Audio, Sentinel, Hue or Xbox.
             ShowTab(e.Parameter as string ?? "Clients");
         }
 
@@ -87,6 +89,7 @@ namespace StreamTweak.Views
             AppsVm.Unsubscribe();
             Hue.Stop();
             Xbox.Stop();
+            Mic.Stop();
         }
 
         // ── Which page ───────────────────────────────────────────────────────────
@@ -97,6 +100,7 @@ namespace StreamTweak.Views
             PageTitle.Text = tab switch
             {
                 "Network"  => "Network",
+                "Mic"      => "Microphone",
                 "Apps"     => "Apps",
                 "Audio"    => "Spatial audio",
                 "Sentinel" => "NVIDIA Sentinel",
@@ -104,14 +108,22 @@ namespace StreamTweak.Views
                 "Xbox"     => "Xbox controllers",
                 _          => "Clients",
             };
-            PanelClients.Visibility = tab is not ("Network" or "Apps" or "Audio" or "Sentinel" or "Hue" or "Xbox") ? Visibility.Visible : Visibility.Collapsed;
+            PanelClients.Visibility = tab is not ("Network" or "Mic" or "Apps" or "Audio" or "Sentinel" or "Hue" or "Xbox") ? Visibility.Visible : Visibility.Collapsed;
             PanelNet.Visibility     = tab == "Network"  ? Visibility.Visible : Visibility.Collapsed;
+            PanelMic.Visibility     = tab == "Mic"      ? Visibility.Visible : Visibility.Collapsed;
+            Mic.Shown               = tab == "Mic";
             PanelApps.Visibility    = tab == "Apps"     ? Visibility.Visible : Visibility.Collapsed;
             PanelAudio.Visibility   = tab == "Audio"    ? Visibility.Visible : Visibility.Collapsed;
             PanelNv.Visibility      = tab == "Sentinel" ? Visibility.Visible : Visibility.Collapsed;
             PanelHue.Visibility     = tab == "Hue"      ? Visibility.Visible : Visibility.Collapsed;
             PanelXbox.Visibility    = tab == "Xbox"     ? Visibility.Visible : Visibility.Collapsed;
         }
+
+        // ── Microphone (10.8.0) ──────────────────────────────────────────────────
+
+        private async void MicSetUp_Click(object sender, RoutedEventArgs e) => await Mic.SetUpAsync();
+
+        private void MicStatus_Closed(InfoBar sender, InfoBarClosedEventArgs args) => Mic.HasStatus = false;
 
         // ── Xbox controllers (10.3.0) ────────────────────────────────────────────
 

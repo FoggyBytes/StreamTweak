@@ -196,6 +196,11 @@ namespace StreamTweak.Services
         // through this instance.
         public StreamTweak.BridgeAuthService? BridgeAuth { get; set; }
 
+        /// <summary>The microphone shared by StreamLight and where it is played (10.8.0), for Setup ›
+        /// Microphone.</summary>
+        public StreamTweak.Mic.MicShare? MicShare { get; set; }
+        public StreamTweak.Mic.VirtualMicrophone? VirtualMicrophone { get; set; }
+
         // ── Update availability (GitHub releases poll) ────────────────────────
         //
         // The update check used to live in HomeViewModel and only ran when the

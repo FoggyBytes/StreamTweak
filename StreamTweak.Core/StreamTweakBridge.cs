@@ -54,6 +54,11 @@ namespace StreamTweak
     ///              CLIPKEY → "KEY &lt;base64&gt;" | ERR_NOT_ALLOWED; CLIPSET + one sealed
     ///              payload line → OK | ERR_*; CLIPGET → "CLIP &lt;seq&gt; &lt;base64&gt;" | OWN | EMPTY |
     ///              NOTEXT | ERR_*; CLIPEND → OK. CAPS carries "clip=on|off".
+    ///   MICSTART / MICEND — the microphone shared by StreamLight (10.8.0), see
+    ///              <see cref="Mic.MicShare"/>. Both need a verified AUTH1 signature.
+    ///              MICSTART → {"v":1,"port":…,"sid":…,"key":…,"rate":24000,"frame_ms":10} |
+    ///              ERR_NOT_ALLOWED | ERR_NO_STREAM | ERR_NO_DEVICE | ERR_BUSY | ERR_PORT | ERR;
+    ///              MICEND → OK. The audio itself is UDP. CAPS carries "mic=on|off|setup".
     ///   DASHBOARD / APPS / NVIDIA — StreamLight 8.0's host section (10.0.0): one JSON read per
     ///              tab, gated like STATS, each carrying "host_management" for the asking device.
     ///   SETAUDIO ON|OFF, SETAPP &lt;id&gt; ON|OFF, SETSENTINEL ON|OFF — the matching writes:
@@ -278,6 +283,16 @@ namespace StreamTweak
         public ClipboardShare? Clipboard { get; set; }
 
         /// <summary>
+        /// The microphone shared by StreamLight (10.8.0). Null leaves MICSTART and MICEND answering
+        /// "ERR" and CAPS without a "mic=" token, like a host that predates them.
+        /// </summary>
+        public Mic.MicShare? Microphone { get; set; }
+
+        /// <summary>Where the bridge listens. Only the tests (10.8.0) change it, to stay clear of a
+        /// StreamTweak that is running.</summary>
+        internal IPEndPoint ListenOn { get; set; } = new(IPAddress.Any, Port);
+
+        /// <summary>
         /// Raised when an UPDATECHECK command is received: start an async Windows-update
         /// scan on the host. Not destructive; gated by RequireAuth like the read commands.
         /// </summary>
@@ -304,10 +319,10 @@ namespace StreamTweak
             try
             {
                 _cts = new CancellationTokenSource();
-                _listener = new TcpListener(IPAddress.Any, Port);
+                _listener = new TcpListener(ListenOn);
                 _listener.Start();
                 _listenTask = ListenAsync(_cts.Token);
-                DebugLog($"StreamTweakBridge listening on 0.0.0.0:{Port}");
+                DebugLog($"StreamTweakBridge listening on {ListenOn}");
             }
             catch (Exception ex)
             {
@@ -398,8 +413,11 @@ namespace StreamTweak
                         // when its own is off by more than the ±60 s the signatures allow — a SER9 at +67 s
                         // had every command refused and nothing on screen said why. Never used to sign:
                         // an unsigned clock must not move the window (Marcello's choice, SECURITY.md).
+                        // "mic=" (10.8.0): whether a microphone can be shared with this host, or what is
+                        // missing — "setup" = no virtual microphone here.
+                        string mic  = Microphone == null ? "" : $" mic={Microphone.CapsToken}";
                         string time = $" time={DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()}";
-                        await writer.WriteLineAsync($"CAPS1 auth={(RequireAuth ? "required" : "optional")}{clip}{host}{ver}{time}");
+                        await writer.WriteLineAsync($"CAPS1 auth={(RequireAuth ? "required" : "optional")}{clip}{mic}{host}{ver}{time}");
                         return;
                     }
 
@@ -797,6 +815,23 @@ namespace StreamTweak
                         _         => await Clipboard.HandleEndAsync(clientId),
                     };
                     await writer.WriteLineAsync(reply);
+                    break;
+                }
+
+                case "MICSTART":
+                case "MICEND":
+                {
+                    // A voice that this PC's apps will hear: a verified signature, always. Not Host
+                    // management: it changes no setting, and a device that streams already types here.
+                    if (!authenticated || clientId == null || Microphone == null || AuthService == null)
+                    {
+                        if (!authenticated) DebugLog($"StreamTweakBridge: rejected unauthenticated {verb} from {remote}");
+                        await writer.WriteLineAsync("ERR");
+                        break;
+                    }
+                    await writer.WriteLineAsync(verb == "MICSTART"
+                        ? Microphone.HandleStart(clientId, key => AuthService.WrapForClient(clientId, key))
+                        : Microphone.HandleEnd(clientId));
                     break;
                 }
 

@@ -16,6 +16,8 @@ tests.AddRange(AppsJsonPipeTests.Cases());
 tests.AddRange(ServerInstallTests.Cases());
 
 tests.AddRange(LibraryTests.Cases());
+tests.AddRange(EpicLibraryTests.Cases());
 tests.AddRange(SunshineSyncTests.Cases());
+tests.AddRange(MicTests.Cases());
 
 return Runner.Run(tests, args);

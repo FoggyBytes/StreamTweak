@@ -20,14 +20,16 @@ The bridge on TCP 47998 answers only clients **you approved** on this PC (see [S
 
 The client sends back the statistics of each stream (frame rate, latency, jitter, bitrate, dropped frames), which StreamTweak keeps in its session history.
 
+The client can also send its **microphone** during a stream (10.8.0; off by default on the client, and can be switched off here), encrypted. It is played into this PC's virtual microphone, where any app using that microphone can hear it. StreamTweak does not record it, and never sends this PC's own microphone to anyone.
+
 ## Third-party services
 
 | When | Where | What is sent | Can it be turned off |
 |---|---|---|---|
 | At every launch | `api.github.com` (GitHub) | A request for the latest StreamTweak release; the request carries your IP address and a `StreamTweak` user agent | No — it is how the update notice works. Nothing else is sent |
 | When Settings opens | `api.github.com` (GitHub) | The same request for the latest StreamLight release, to show its version | No |
-| When the **game library** syncs — when you press *Sync*, or at every launch if you turned on automatic sync (**off by default**) | Steam (`api.steampowered.com`, `store.steampowered.com`, Steam's image servers), GOG (`catalog.gog.com`, `api.gog.com`), Ubisoft's image server | The Steam app ids, GOG product ids and **names of the installed games**, to correct names and download cover art | **Yes** — leave the game library unsynced |
-| When an approved StreamLight 9.0 client asks for a game's wallpaper and logo (10.5.0) — at most once a week per game, the answer is kept in `gameart.json` | Steam (`api.steampowered.com`, `store.steampowered.com`, Steam's image servers), GOG (`api.gog.com`, `gamesdb.gog.com`, GOG's image servers), Microsoft Store (`displaycatalog.mp.microsoft.com`, Microsoft's image servers) | The game's Steam app id, GOG product id or Xbox package name, or — for a game from another store, or one of the streaming server's own list whose Steam app id is not written there (10.6.2) — its **name**, to find the same game on Steam | It only happens when a client asks |
+| When the **game library** syncs — when you press *Sync*, or at every launch if you turned on automatic sync (**off by default**) | Steam (`api.steampowered.com`, `store.steampowered.com`, Steam's image servers), GOG (`catalog.gog.com`, `api.gog.com`), Ubisoft's and Epic's image servers | The Steam app ids, GOG product ids and **names of the installed games**, to correct names and download cover art | **Yes** — leave the game library unsynced |
+| When an approved StreamLight 9.0 client asks for a game's wallpaper and logo (10.5.0) — at most once a week per game, the answer is kept in `gameart.json` | Steam (`api.steampowered.com`, `store.steampowered.com`, Steam's image servers), GOG (`api.gog.com`, `gamesdb.gog.com`, GOG's image servers), Microsoft Store (`displaycatalog.mp.microsoft.com`, Microsoft's image servers), and Epic's image server for an Epic game that Steam does not have | The game's Steam app id, GOG product id or Xbox package name, or — for a game from another store, or one of the streaming server's own list whose Steam app id is not written there (10.6.2) — its **name**, to find the same game on Steam | It only happens when a client asks |
 | When an approved client asks to scan for or install updates | Windows Update (Microsoft) | Whatever Windows Update itself sends | It only happens on request |
 
 The privacy statements of [GitHub](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement), [Valve](https://store.steampowered.com/privacy_agreement/), [GOG](https://www.gog.com/en/privacy) and [Ubisoft](https://www.ubisoft.com/en-us/privacy-policy) apply to what they receive.
@@ -38,7 +40,7 @@ Links in Settings (releases, licence, donations, the streaming servers' pages) o
 
 Everything is in `%LOCALAPPDATA%\StreamTweak\`, for the current Windows user, and **never uploaded**:
 
-- `config.json` — settings;
+- `config.json` — settings, among them the default microphones to put back after a client's is used;
 - `sessions.json` — the session history: games played, times, stream quality figures, the host's power readings during each stream and, from 10.0.0, the name of the StreamLight device it was streamed to;
 - `bridgeclients.json` — the clients you approved or denied: their name, certificate, whether they hold Host management, and when they were approved and last seen;
 - `managedapps.json`, `gamelibrarystate.json` and `covers\` — the *Apps* list, the game library and its cover art;
